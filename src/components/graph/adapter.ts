@@ -90,19 +90,16 @@ export function toFlowNodes(data: Snapshot, matches: Set<string>, selected: Set<
 /**
  * Carries the measured size of existing nodes over to freshly built nodes. React Flow hides a node and drops its
  * handle positions until it has been measured, so rebuilding nodes without this makes cards and edges flicker
- * (and swallows clicks) for a frame after every selection or data change. When the card's size itself changed
- * (resize, undo of a resize, auto-arrange), the new explicit size is used instead of the stale measurement.
+ * (and swallows clicks) for a frame after every selection or data change. The previous measurement is kept even
+ * when the card's explicit size changed (resize, undo, auto-arrange): React Flow re-measures a node, including its
+ * handle positions, only when the rendered size differs from `measured`, so overwriting it with the new size would
+ * leave edges attached to the old handle positions.
  */
 export function keepMeasurements(next: CardNode[], previous: readonly CardNode[]): CardNode[] {
-  const before = new Map(previous.map(item => [item.id, item]));
+  const measured = new Map(previous.map(item => [item.id, item.measured]));
   return next.map(item => {
-    const old = before.get(item.id);
-    const size = old?.measured;
-    if (!old || !size?.width || !size.height) return item;
-    const resized = old.style?.width !== item.style?.width || old.style?.height !== item.style?.height;
-    const width = resized ? Number(item.style?.width) || size.width : size.width;
-    const height = resized ? Number(item.style?.height) || size.height : size.height;
-    return { ...item, measured: { width, height } };
+    const size = measured.get(item.id);
+    return size?.width && size.height ? { ...item, measured: { width: size.width, height: size.height } } : item;
   });
 }
 export function toFlowEdges(data: Snapshot, matches: Set<string>, kinds: Set<string>, selectedId?: string): ScenarioFlowEdge[] {

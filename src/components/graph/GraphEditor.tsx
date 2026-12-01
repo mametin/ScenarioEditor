@@ -211,20 +211,25 @@ export default function GraphEditor({ snapshot, onChange, onWriteNode, onOpenEnt
     const point = findOpenPosition(center, { width: 260, height: 128 }, screenPoint ? [] : occupiedRects());
     let id = '';
     commit(d => { id = createNode(d, point, `ノード ${d.nodes.length + 1}`, explorerPreferences.typeId || d.nodeTypes[0].id); });
-    if (id) { setSelected(new Set([id])); setExplorerPreferences(current => ({ ...current, selectedNodeId: id, query: '', tagIds: [] })); setEdgeId(undefined); }
+    if (!id) return;
+    setSelected(new Set([id])); setExplorerPreferences(current => ({ ...current, selectedNodeId: id, query: '', tagIds: [] })); setEdgeId(undefined);
+    // The nearest free spot can lie outside the view when the middle is crowded, so bring the new card into view.
+    if (!screenPoint) revealArea({ ...point, width: 260, height: 128 });
   }
-  /** Scrolls the canvas to a node that is outside the visible area, keeping the current zoom. */
-  function revealNode(id: string) {
+  /** Scrolls the canvas so a flow-space rectangle is fully visible, keeping the current zoom. Does nothing while the canvas is hidden. */
+  function revealArea({ x, y, width, height }: PlacementRect) {
     const instance = flow.current; const rect = canvasRef.current?.getBoundingClientRect();
-    const internal = instance?.getInternalNode(id);
-    if (!instance || !rect || !internal || internal.hidden) return;
-    const { x, y } = internal.internals.positionAbsolute;
-    const width = internal.measured.width ?? (Number(internal.style?.width) || 260);
-    const height = internal.measured.height ?? (Number(internal.style?.height) || 128);
+    if (!instance || !rect?.width || !rect.height) return;
     const topLeft = instance.flowToScreenPosition({ x, y });
     const bottomRight = instance.flowToScreenPosition({ x: x + width, y: y + height });
     const visible = topLeft.x >= rect.left && topLeft.y >= rect.top && bottomRight.x <= rect.right && bottomRight.y <= rect.bottom;
     if (!visible) void instance.setCenter(x + width / 2, y + height / 2, { zoom: instance.getZoom(), duration: 300 });
+  }
+  /** Scrolls the canvas to a node that is outside the visible area, keeping the current zoom. */
+  function revealNode(id: string) {
+    const internal = flow.current?.getInternalNode(id);
+    if (!internal || internal.hidden) return;
+    revealArea({ ...internal.internals.positionAbsolute, width: internal.measured.width ?? (Number(internal.style?.width) || 260), height: internal.measured.height ?? (Number(internal.style?.height) || 128) });
   }
   function openNodeFromList(id: string) { selectNode(id); if (!connecting) window.requestAnimationFrame(() => revealNode(id)); }
   function selectAllNodes() {
@@ -239,20 +244,21 @@ export default function GraphEditor({ snapshot, onChange, onWriteNode, onOpenEnt
     // Graph shortcuts need focus inside the graph screen, or nowhere in particular (the page body).
     const onPage = !target || target === document.body || target === document.documentElement;
     const inGraph = onPage || !!(target && sectionRef.current?.contains(target));
-    // Select all, Delete, Esc and Space act on the canvas, so they need the canvas or its toolbar to have focus (or nothing to).
-    const atCanvas = onPage || !!target?.closest('.flow-canvas,.graph-toolbar');
+    // Select all, Delete and Esc act on the canvas, so they need the canvas or its toolbar to have focus, as in VS Code.
+    const atCanvas = !!target?.closest('.flow-canvas,.graph-toolbar');
     const key = event.key.toLowerCase();
     const command = event.ctrlKey || event.metaKey;
     // React Flow also listens for Space (pan activation) and may already have called preventDefault, so check Space first.
     if (event.code === 'Space' && !command && !event.altKey) {
       // Space pans only while the pointer is over the visible canvas; elsewhere it keeps scrolling lists and pressing buttons.
       if (!pointerIsOverCanvas()) return;
-      // A control reached with Tab keeps Space. One that merely kept focus after a click (a toolbar or status bar button,
-      // anywhere on the page) is blurred so Space pans instead of pressing it again.
-      const control = target?.closest<HTMLElement>('button,a,summary');
-      if (control ? !focusByPointer.current : !atCanvas) return;
+      // A control or card reached with Tab keeps Space (to press or select it). One that merely kept focus after a click
+      // (a toolbar or status bar button anywhere on the page, or a clicked card) hands focus to the canvas so Space pans
+      // instead of pressing it again, and the canvas shortcuts keep working afterwards.
+      const control = target?.closest<HTMLElement>('button,a,summary,.react-flow__node');
+      if (control ? !focusByPointer.current : !(atCanvas || onPage)) return;
       event.preventDefault();
-      control?.blur();
+      if (control) canvasRef.current?.focus({ preventScroll: true });
       if (!event.repeat) setSpacePanning(true);
       return;
     }
@@ -278,7 +284,11 @@ export default function GraphEditor({ snapshot, onChange, onWriteNode, onOpenEnt
     if (edge) { if (confirm('この接続を削除しますか？Undoで戻せます。')) { commit(d => { d.edges = d.edges.filter(e => e.id !== edge.id); }); setEdgeId(undefined); } return; }
     if (!selected.size) return;
     const count = snapshot.edges.filter(e => selected.has(e.sourceId) || selected.has(e.targetId)).length;
-    if (confirm(`${selected.size}件のノードと関連する${count}件の接続を削除しますか？子ノードと本文データは保持します。Undoまたは保存履歴から復元できます。`)) { commit(d => deleteNodes(d, selected)); setSelected(new Set()); }
+    if (confirm(`${selected.size}件のノードと関連する${count}件の接続を削除しますか？子ノードと本文データは保持します。Undoまたは保存履歴から復元できます。`)) {
+      commit(d => deleteNodes(d, selected)); setSelected(new Set());
+      // A deleted card may have had focus, which would drop it to the page and switch off the canvas shortcuts.
+      if (canvasRef.current?.contains(document.activeElement) || document.activeElement === document.body) canvasRef.current?.focus({ preventScroll: true });
+    }
   }
   function patchEdge(patch: Partial<Pick<ScenarioEdge, 'sourceId' | 'targetId' | 'kind' | 'label' | 'condition'>>) { if (edge) commit(d => Object.assign(d.edges.find(e => e.id === edge.id)!, patch)); }
   function finishMove(changes?: NodeChange<CardNode>[]) {
@@ -305,14 +315,15 @@ export default function GraphEditor({ snapshot, onChange, onWriteNode, onOpenEnt
   }
   const toggleNodeSelection = (id: string, checked: boolean) => { setEdgeId(undefined); setSelected(old => { const next = new Set(old); if (checked) next.add(id); else next.delete(id); return next; }); setExplorerPreferences(current => ({ ...current, selectedNodeId: checked ? id : current.selectedNodeId, selectedNodeIds: checked ? [...new Set([...current.selectedNodeIds, id])] : current.selectedNodeIds.filter(selectedId => selectedId !== id) })); };
   const reorderExplorerNode = (sourceId: string, targetId: string, before: boolean) => commit(draft => reorderNode(draft, sourceId, targetId, before));
+  const selectionActions = <>
+    <button type="button" disabled={!selected.size || disabled} title="選択したノードを新しいグループにまとめます" onClick={() => { let id = ''; commit(d => { id = groupNodes(d, selected); }); if (id) { setSelected(new Set([id])); setExplorerPreferences(current => ({ ...current, selectedNodeId: id })); } }}>グループ化</button>
+    {canAddToGroup && <button type="button" disabled={disabled} title="選択中の既存グループに、ほかの選択ノードを加えます" onClick={() => { if (!addTargetGroupId) return; commit(d => addNodesToGroup(d, addTargetGroupId, selected)); setSelected(new Set([addTargetGroupId])); setExplorerPreferences(current => ({ ...current, selectedNodeId: addTargetGroupId })); }}>既存グループに追加</button>}
+  </>;
   const explorerExtras = <div className="graph-explorer-tools">
-    <p className="muted">複数選択：Ctrl/⌘＋クリック、または行メニューから選択</p>
-    <button className="wide" disabled={!selected.size || disabled} onClick={() => { let id = ''; commit(d => { id = groupNodes(d, selected); }); if (id) { setSelected(new Set([id])); setExplorerPreferences(current => ({ ...current, selectedNodeId: id })); } }}>選択ノードをグループ化</button>
-    <button className="wide" disabled={!canAddToGroup || disabled} title="既存グループと追加するノードを選択してください" onClick={() => { if (!addTargetGroupId) return; commit(d => addNodesToGroup(d, addTargetGroupId, selected)); setSelected(new Set([addTargetGroupId])); setExplorerPreferences(current => ({ ...current, selectedNodeId: addTargetGroupId })); }}>選択ノードを既存グループに追加</button>
     <details><summary>接続の表示</summary>{snapshot.edgeTypes.map(type => <label className="check" key={type.id}><input type="checkbox" checked={kinds.has(type.id)} onChange={e => setKinds(old => { const next = new Set(old); if (e.target.checked) next.add(type.id); else next.delete(type.id); return next; })}/>{type.name}</label>)}</details>
     <details><summary>接続一覧（{snapshot.edges.length}）</summary>{snapshot.edges.map(e => <button className="connection-row" key={e.id} onClick={() => { setEdgeId(e.id); setSelected(new Set()); setMobileTab('details'); }}>{snapshot.nodes.find(n => n.id === e.sourceId)?.title} → {snapshot.nodes.find(n => n.id === e.targetId)?.title}<small>{snapshot.edgeTypes.find(type => type.id === e.kind)?.name ?? e.kind} · {e.label || 'ラベルなし'}</small></button>)}</details>
   </div>;
-  return <section ref={sectionRef} className={`graph-workbench mobile-${mobileTab}${connecting ? ' is-connecting' : ''}${spacePanning ? ' is-space-panning' : ''}`} style={{ '--left-width': left ? `${explorerPreferences.width}px` : '0px', '--right-width': right ? `${rightWidth}px` : '0px' } as CSSProperties}>
+  return <section ref={sectionRef} className={`graph-workbench mobile-${mobileTab}${connecting ? ' is-connecting' : ''}${spacePanning ? ' is-space-panning' : ''}${locked || disabled ? ' is-locked' : ''}`} style={{ '--left-width': left ? `${explorerPreferences.width}px` : '0px', '--right-width': right ? `${rightWidth}px` : '0px' } as CSSProperties}>
     <div className="graph-toolbar">
       <div className="graph-actions">
         <button type="button" disabled={disabled} className="primary" title="表示中の場所の空いた位置にノードを追加（空白のダブルクリックでも追加できます）" onClick={() => addNode()}>＋ ノード</button>
@@ -333,13 +344,13 @@ export default function GraphEditor({ snapshot, onChange, onWriteNode, onOpenEnt
     <nav className="graph-mobile-tabs" aria-label="グラフの画面">{[['list','ノード一覧'],['graph','グラフ'],['details','編集']].map(([id,label]) => <button key={id} aria-pressed={mobileTab === id} onClick={() => setMobileTab(id)}>{label}</button>)}</nav>
     {error && <div className="graph-error" role="alert">{error}</div>}
     <div className="graph-panes">
-      <ScenarioExplorer snapshot={snapshot} preferences={explorerPreferences} setPreferences={setExplorerPreferences} selectedIds={selected} onToggleNode={toggleNodeSelection} onOpenNode={openNodeFromList} onCreateNode={() => addNode()} onRenameNode={(id, title) => commit(d => updateNode(d, id, { title }))} onReorder={reorderExplorerNode} onBulkTag={(ids, tagId, action) => commit(d => changeNodesTag(d, new Set(ids), tagId, action))} onBulkMove={(ids, parentId) => commit(d => moveNodesToParent(d, parentId, new Set(ids)))} onCreateFolder={(name, parentId) => commit(d => Object.assign(d, createOrganizerFolder(d, name, parentId)))} onRenameFolder={(id, name) => commit(d => Object.assign(d, renameOrganizerFolder(d, id, name)))} onDeleteFolder={id => commit(d => Object.assign(d, deleteOrganizerFolder(d, id)))} onBulkFolderMove={(ids, folderId) => commit(d => Object.assign(d, moveNodesToOrganizerFolder(d, ids, folderId)))} disabled={disabled} className={`graph-list ${left ? '' : 'pane-collapsed'}`} title="ノード" >{explorerExtras}</ScenarioExplorer>
+      <ScenarioExplorer snapshot={snapshot} preferences={explorerPreferences} setPreferences={setExplorerPreferences} selectedIds={selected} onToggleNode={toggleNodeSelection} onOpenNode={openNodeFromList} onCreateNode={() => addNode()} onRenameNode={(id, title) => commit(d => updateNode(d, id, { title }))} onReorder={reorderExplorerNode} onBulkTag={(ids, tagId, action) => commit(d => changeNodesTag(d, new Set(ids), tagId, action))} onBulkMove={(ids, parentId) => commit(d => moveNodesToParent(d, parentId, new Set(ids)))} onCreateFolder={(name, parentId) => commit(d => Object.assign(d, createOrganizerFolder(d, name, parentId)))} onRenameFolder={(id, name) => commit(d => Object.assign(d, renameOrganizerFolder(d, id, name)))} onDeleteFolder={id => commit(d => Object.assign(d, deleteOrganizerFolder(d, id)))} onBulkFolderMove={(ids, folderId) => commit(d => Object.assign(d, moveNodesToOrganizerFolder(d, ids, folderId)))} disabled={disabled} className={`graph-list ${left ? '' : 'pane-collapsed'}`} title="ノード" selectionActions={selectionActions}>{explorerExtras}</ScenarioExplorer>
       <div className="graph-center">
         <div ref={canvasRef} className="flow-canvas" aria-label="シナリオグラフ" tabIndex={-1} onPointerDownCapture={event => { const target = event.target as HTMLElement; if (!target.closest('input,textarea,select,button,[contenteditable="true"]') && !canvasRef.current?.contains(document.activeElement)) canvasRef.current?.focus({ preventScroll: true }); }} onContextMenu={event => event.preventDefault()} onDoubleClick={event => { if (!disabled && !locked && !connecting && (event.target as HTMLElement).classList.contains('react-flow__pane')) addNode({ x: event.clientX, y: event.clientY }); }}>
           <ReactFlow<CardNode, ScenarioFlowEdge> nodes={nodes} edges={edges} nodeTypes={nodeTypes} edgeTypes={edgeTypes} onInit={instance => { flow.current = instance; }} fitView fitViewOptions={{ padding: 0.2, maxZoom: 1 }} minZoom={0.15} maxZoom={2} deleteKeyCode={null} selectionKeyCode="Shift" multiSelectionKeyCode={['Control','Meta']} panActivationKeyCode="Space" panOnDrag={[0, 1, 2]} selectionOnDrag={false} zoomOnDoubleClick={false} nodesDraggable={!disabled && !spacePanning && !locked} nodesConnectable={!disabled && !locked} elementsSelectable={!locked} connectOnClick onPaneContextMenu={event => event.preventDefault()}
             onNodesChange={incoming => { const changes = connecting ? incoming.filter(change => change.type !== 'select') : incoming; setNodes(old => { const next = applyNodeChanges(changes, old); nodesRef.current = next; return next; }); const selections = changes.filter((change): change is NodeSelectionChange => change.type === 'select'); if (selections.length) applyCanvasSelection(selections); if (changes.some(c => c.type === 'position' && c.position && c.dragging === undefined) && !dragging.current && !resizing.current) finishMove(changes); }}
             onNodeDragStart={() => { dragging.current = true; }} onNodeDragStop={(_, moved, movedNodes) => finishMove((movedNodes.length ? movedNodes : [moved]).map(n => ({ type: 'position' as const, id: n.id, position: n.position })))}
-            onNodeClick={(event, n) => { if (connecting) selectNode(n.id); else { setEdgeId(undefined); if (!event.ctrlKey && !event.metaKey && !event.shiftKey && !selectedRef.current.has(n.id)) { selectedRef.current = new Set([n.id]); setSelected(selectedRef.current); } setExplorerPreferences(current => ({ ...current, selectedNodeId: n.id })); } }}
+            onNodeClick={(event, n) => { if (connecting) selectNode(n.id); else { setEdgeId(undefined); if (!event.ctrlKey && !event.metaKey && !event.shiftKey && !selectedRef.current.has(n.id)) { selectedRef.current = new Set([n.id]); setSelected(selectedRef.current); } if (selectedRef.current.has(n.id)) setExplorerPreferences(current => ({ ...current, selectedNodeId: n.id })); } }}
             onNodeDoubleClick={(event, n) => { if (connecting || (event.target as HTMLElement).closest('.react-flow__handle,.react-flow__resize-control')) return; setEdgeId(undefined); setSelected(new Set([n.id])); setExplorerPreferences(current => ({ ...current, selectedNodeId: n.id, selectedNodeIds: [] })); setEditorPanelOpen(true); }}
             onEdgeClick={(_, e) => { setEdgeId(e.id); setSelected(new Set()); }}
             onEdgesChange={changes => { const picked = changes.find((change): change is EdgeSelectionChange => change.type === 'select' && change.selected); if (picked && !connecting && selectedRef.current.size === 0) setEdgeId(picked.id); }}
@@ -374,7 +385,7 @@ export default function GraphEditor({ snapshot, onChange, onWriteNode, onOpenEnt
           {node.parentGroupId && <button className="wide" disabled={disabled} onClick={() => commit(d => { d.nodes.find(n => n.id === node.id)!.parentGroupId = null; })}>グループから外す</button>}
           <button className="danger wide" disabled={disabled} onClick={removeSelection}>選択ノードを削除</button>
           <div className="phase-note"><button className="wide" onClick={() => onWriteNode?.(node.id)}>本文・カスタムフィールドを編集</button></div>
-        </> : <div className="inspector-empty"><h2>物語の一片を選択</h2><p>ノードや接続を選ぶと、ここで編集できます。</p><p>チェックボックスで複数のノードを選択してグループ化できます。</p></div>}
+        </> : <div className="inspector-empty"><h2>物語の一片を選択</h2><p>ノードや接続を選ぶと、ここで編集できます。</p><p>Ctrl/⌘＋クリックやShift＋ドラッグで複数選択すると、一覧の下の選択バーからグループ化やタグの一括変更ができます。</p></div>}
       </aside>
     </div>
     {editorPanelOpen && node && <FloatingPanel title={`本文：${node.title || '無題'}`} className="graph-text-panel" position={editorPanelPosition} onPositionChange={moveEditorPanel} onClose={() => setEditorPanelOpen(false)} zIndex={41}><RichTextEditor key={node.documentId} snapshot={snapshot} documentId={node.documentId} onChange={onChange} onOpenEntity={onOpenEntity} onOpenNode={openNodeFromList} disabled={disabled}/></FloatingPanel>}

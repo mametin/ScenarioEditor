@@ -61,10 +61,10 @@
 .graph-workbench.is-space-panning .flow-canvas .react-flow__node,.graph-workbench.is-space-panning .flow-canvas .react-flow__edge,.graph-workbench.is-space-panning .flow-canvas .react-flow__nodesselection-rect{pointer-events:none!important}
 .graph-workbench.is-space-panning .flow-canvas .react-flow__pane{cursor:grab}
 .graph-workbench.is-space-panning .flow-canvas .react-flow__pane.dragging{cursor:grabbing}
-/* Connection points appear on hover so a connection can be dragged without entering connection mode. They sit just outside the card so they never cover the resize handles. */
+/* Connection points appear on hover (not while the canvas is locked or read-only) so a connection can be dragged without entering connection mode. They sit just outside the card so they never cover the resize handles. */
 .graph-workbench .react-flow__node .react-flow__handle-left{left:-10px}
 .graph-workbench .react-flow__node .react-flow__handle-right{right:-10px}
-.graph-workbench:not(.is-connecting):not(.is-space-panning) .react-flow__node:hover .react-flow__handle,.graph-workbench:not(.is-connecting) .react-flow__node .react-flow__handle.connectingfrom{opacity:1;pointer-events:all;cursor:crosshair;transition:opacity .12s ease}
+.graph-workbench:not(.is-connecting):not(.is-space-panning):not(.is-locked) .react-flow__node:hover .react-flow__handle,.graph-workbench:not(.is-connecting) .react-flow__node .react-flow__handle.connectingfrom{opacity:1;pointer-events:all;cursor:crosshair;transition:opacity .12s ease}
 .canvas-caption>span:first-child{white-space:nowrap}
 .canvas-hints{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:2px 12px;min-width:0;font-size:12px}
 .canvas-hints>span{white-space:nowrap}

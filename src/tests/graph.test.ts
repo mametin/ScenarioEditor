@@ -50,13 +50,15 @@ describe('グラフ表示の再構築', () => {
     expect(next.find(node => node.id === b)?.measured).toBeUndefined();
   });
 
-  it('サイズが変わったノードには古い計測値ではなく新しいサイズを使う', () => {
+  it('サイズが変わったノードも直前の計測値を残し、React Flowに再計測させる', () => {
     const { p, a } = fixture();
     const previous = toFlowNodes(p, new Set([a]), new Set());
-    previous[0].measured = { width: Number(previous[0].style?.width), height: Number(previous[0].style?.height) };
+    const before = { width: Number(previous[0].style?.width), height: Number(previous[0].style?.height) };
+    previous[0].measured = before;
     const resized = structuredClone(p);
     resized.nodes.find(node => node.id === a)!.size = { width: 420, height: 300 };
-    const next = keepMeasurements(toFlowNodes(resized, new Set([a]), new Set()), previous);
-    expect(next.find(node => node.id === a)?.measured).toEqual({ width: 420, height: 300 });
+    const next = keepMeasurements(toFlowNodes(resized, new Set([a]), new Set()), previous).find(node => node.id === a)!;
+    expect(next.style).toMatchObject({ width: 420, height: 300 });
+    expect(next.measured).toEqual(before);
   });
 });
