@@ -104,3 +104,11 @@ html[data-theme="dark"] body button.primary:hover:not(:disabled) { border-color:
   .app > .activity-bar, .app .titlebar .focus-toggle { display: none; }
   .app > .ai-assistant { inset: var(--titlebar-height) 0 0; }
 }
+
+/* Overview: the project list and the save status stay in view while the overview scrolls, like VS Code's side bars. */
+@media (min-width: 701px) {
+  .app > .workspace > .sidebar { position: sticky; top: 0; align-self: start; height: calc(100dvh - var(--titlebar-height) - var(--statusbar-height)); overflow-y: auto; }
+}
+@media (min-width: 1101px) {
+  .app > .workspace > .details { position: sticky; top: 0; align-self: start; height: calc(100dvh - var(--titlebar-height) - var(--statusbar-height)); overflow-y: auto; }
+}

@@ -10,6 +10,7 @@ import { findOpenPosition, type PlacementRect } from '../../domain/placement';
 import { createOrganizerFolder, deleteOrganizerFolder, moveNodesToOrganizerFolder, renameOrganizerFolder } from '../../domain/organization';
 import { keepMeasurements, toFlowEdges, toFlowNodes, type CardNode, type ResizeNodeEnd, type ResizeNodeStart, type ScenarioFlowEdge } from './adapter';
 import ColorPicker from '../ColorPicker';
+import { useScreenCommands, type PaletteCommand } from '../workbench/commands';
 import RichTextEditor from '../editor/RichTextEditor';
 import FloatingPanel, { type PanelPosition } from './FloatingPanel';
 import { showEntityHover, hideEntityHover } from '../entities/entity-hover';
@@ -270,7 +271,7 @@ export default function GraphEditor({ snapshot, onChange, onWriteNode, onOpenEnt
     if (event.key === 'Delete' || event.key === 'Backspace') { if (!disabled && !locked && (edge || selected.size)) { event.preventDefault(); removeSelection(); } return; }
     if (event.key === 'Escape') {
       if (connecting) { setConnecting(false); setSourceId(undefined); return; }
-      if (selected.size || edge) { setSelected(new Set()); setEdgeId(undefined); setExplorerPreferences(current => ({ ...current, selectedNodeIds: [] })); }
+      if (selected.size || edge) clearSelection();
     }
   };
   function autoArrange() {
@@ -315,8 +316,33 @@ export default function GraphEditor({ snapshot, onChange, onWriteNode, onOpenEnt
   }
   const toggleNodeSelection = (id: string, checked: boolean) => { setEdgeId(undefined); setSelected(old => { const next = new Set(old); if (checked) next.add(id); else next.delete(id); return next; }); setExplorerPreferences(current => ({ ...current, selectedNodeId: checked ? id : current.selectedNodeId, selectedNodeIds: checked ? [...new Set([...current.selectedNodeIds, id])] : current.selectedNodeIds.filter(selectedId => selectedId !== id) })); };
   const reorderExplorerNode = (sourceId: string, targetId: string, before: boolean) => commit(draft => reorderNode(draft, sourceId, targetId, before));
+  function groupSelection() {
+    let id = ''; commit(d => { id = groupNodes(d, selected); });
+    if (id) { setSelected(new Set([id])); setExplorerPreferences(current => ({ ...current, selectedNodeId: id })); }
+  }
+  function clearSelection() { setSelected(new Set()); setEdgeId(undefined); setExplorerPreferences(current => ({ ...current, selectedNodeIds: [] })); }
+  function toggleConnecting() { setConnecting(!connecting); setSourceId(undefined); }
+  // Graph commands for the command palette (Ctrl/⌘+Shift+P), offered only when they can run.
+  useScreenCommands(() => {
+    const list: PaletteCommand[] = [];
+    const add = (id: string, label: string, run: () => void, extra: Partial<PaletteCommand> = {}) => list.push({ id: `graph:${id}`, category: 'グラフ', label, run, ...extra });
+    if (!disabled) add('add-node', 'ノードを追加', () => addNode(), { keywords: '新規 作成 カード シーン' });
+    if (!disabled && snapshot.nodes.length >= 2) add('auto-arrange', '自動整列', autoArrange, { keywords: 'レイアウト 整理 並べる' });
+    add('fit-view', '全体を表示', () => void flow.current?.fitView({ padding: 0.2, maxZoom: 1, duration: 300 }), { keywords: 'ズーム フィット 画面' });
+    if (!disabled) add('connect', connecting ? '接続モードを終了' : '接続モードを開始', toggleConnecting, { keywords: '接続 線 矢印 リンク エッジ' });
+    if (!locked && nodes.some(item => !item.hidden)) add('select-all', 'すべてのノードを選択', selectAllNodes, { shortcut: 'Ctrl / ⌘ A' });
+    if (selected.size || edge) add('clear-selection', '選択を解除', clearSelection, { shortcut: 'Esc' });
+    if (!disabled && selected.size) add('group', '選択したノードをグループ化', groupSelection, { keywords: 'まとめる' });
+    if (!disabled && !locked && (selected.size || edge)) add('delete', edge ? '選択した接続を削除' : '選択したノードを削除', removeSelection, { shortcut: 'Delete' });
+    if (!disabled && history.current.canUndo) add('undo', '元に戻す', () => travel('undo'), { shortcut: 'Ctrl / ⌘ Z', keywords: 'undo' });
+    if (!disabled && history.current.canRedo) add('redo', 'やり直す', () => travel('redo'), { shortcut: 'Ctrl / ⌘ Shift Z', keywords: 'redo' });
+    if (node) add('text-panel', editorPanelOpen ? '本文パネルを閉じる' : '本文パネルを開く', () => setEditorPanelOpen(value => !value), { keywords: '本文 編集 エディター' });
+    add('toggle-list', left ? 'ノード一覧を隠す' : 'ノード一覧を表示', () => setLeft(value => !value), { keywords: 'サイドバー エクスプローラー' });
+    add('toggle-details', right ? '詳細パネルを隠す' : '詳細パネルを表示', () => setRight(value => !value), { keywords: 'インスペクター プロパティ' });
+    return list;
+  });
   const selectionActions = <>
-    <button type="button" disabled={!selected.size || disabled} title="選択したノードを新しいグループにまとめます" onClick={() => { let id = ''; commit(d => { id = groupNodes(d, selected); }); if (id) { setSelected(new Set([id])); setExplorerPreferences(current => ({ ...current, selectedNodeId: id })); } }}>グループ化</button>
+    <button type="button" disabled={!selected.size || disabled} title="選択したノードを新しいグループにまとめます" onClick={groupSelection}>グループ化</button>
     {canAddToGroup && <button type="button" disabled={disabled} title="選択中の既存グループに、ほかの選択ノードを加えます" onClick={() => { if (!addTargetGroupId) return; commit(d => addNodesToGroup(d, addTargetGroupId, selected)); setSelected(new Set([addTargetGroupId])); setExplorerPreferences(current => ({ ...current, selectedNodeId: addTargetGroupId })); }}>既存グループに追加</button>}
   </>;
   const explorerExtras = <div className="graph-explorer-tools">
@@ -333,7 +359,7 @@ export default function GraphEditor({ snapshot, onChange, onWriteNode, onOpenEnt
         <button type="button" disabled={!history.current.canRedo || disabled} title="やり直す (Ctrl/⌘+Shift+Z)" onClick={() => travel('redo')}>↷ Redo</button>
         <span className="graph-toolbar__divider" aria-hidden="true"/>
         <label className="graph-toolbar__field">新規接続<select aria-label="新規接続の種類" value={kind} disabled={disabled} onChange={e => setKind(e.target.value)}>{snapshot.edgeTypes.map(type => <option value={type.id} key={type.id}>{type.name}</option>)}</select></label>
-        <button type="button" disabled={disabled} aria-pressed={connecting} title="接続元と接続先のカードを順にクリックして接続します（Escで終了）" onClick={() => { setConnecting(!connecting); setSourceId(undefined); }}>{connecting ? '接続モードを終了' : '接続モードを開始'}</button>
+        <button type="button" disabled={disabled} aria-pressed={connecting} title="接続元と接続先のカードを順にクリックして接続します（Escで終了）" onClick={toggleConnecting}>{connecting ? '接続モードを終了' : '接続モードを開始'}</button>
       </div>
       <div className="graph-actions graph-actions--panes">
         <button type="button" disabled={!node} aria-pressed={editorPanelOpen} title="選択中のノードの本文を独立パネルで編集（ノードのダブルクリックでも開きます）" onClick={() => setEditorPanelOpen(value => !value)}>本文パネル</button>
