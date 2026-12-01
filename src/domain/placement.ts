@@ -2,13 +2,17 @@ export type PlacementPoint = { x: number; y: number };
 export type PlacementSize = { width: number; height: number };
 export type PlacementRect = PlacementPoint & PlacementSize;
 
-function overlaps(a: PlacementRect, b: PlacementRect, gap: number): boolean {
-  return a.x < b.x + b.width + gap && b.x < a.x + a.width + gap && a.y < b.y + b.height + gap && b.y < a.y + a.height + gap;
+function overlaps(a: PlacementRect, b: PlacementRect, space: { x: number; y: number }): boolean {
+  return a.x < b.x + b.width + space.x && b.x < a.x + a.width + space.x && a.y < b.y + b.height + space.y && b.y < a.y + a.height + space.y;
 }
 
 export type PlacementOptions = {
-  /** Space kept free around every node. */
-  gap?: number;
+  /**
+   * Space kept between the new node and every other one, which is also the step between the cells tried. Wider across, so a
+   * connection between two cards side by side shows its line and arrow between their handles, and a link back can turn
+   * between the cards instead of behind one.
+   */
+  spacing?: { x: number; y: number };
   /** How many grid rings around the centre are tried before giving up and placing the node beside everything. */
   maxRings?: number;
   /** The area the user can see. A free cell inside it beats a nearer one outside, so the new card shows up without scrolling. */
@@ -24,13 +28,13 @@ const isBetter = (a: Candidate, b: Candidate) => a.hidden !== b.hidden ? !a.hidd
 
 /**
  * Returns the top-left position for a new node whose centre should be close to `center`
- * without covering an existing node. Candidates are visited ring by ring on a grid the size
- * of the new node, so the result stays near the point the user is looking at.
+ * without covering an existing node. Candidates are visited ring by ring on a grid of cells the size
+ * of the new node plus `spacing`, so the result stays near the point the user is looking at.
  */
-export function findOpenPosition(center: PlacementPoint, size: PlacementSize, occupied: readonly PlacementRect[], { gap = 24, maxRings = 12, within }: PlacementOptions = {}): PlacementPoint {
+export function findOpenPosition(center: PlacementPoint, size: PlacementSize, occupied: readonly PlacementRect[], { spacing = { x: 96, y: 48 }, maxRings = 12, within }: PlacementOptions = {}): PlacementPoint {
   const origin = { x: Math.round(center.x - size.width / 2), y: Math.round(center.y - size.height / 2) };
-  const stepX = size.width + gap; const stepY = size.height + gap;
-  const fits = (point: PlacementPoint) => !occupied.some(rect => overlaps({ ...point, ...size }, rect, gap));
+  const stepX = size.width + spacing.x; const stepY = size.height + spacing.y;
+  const fits = (point: PlacementPoint) => !occupied.some(rect => overlaps({ ...point, ...size }, rect, spacing));
   const visible = (point: PlacementPoint) => !within || (point.x >= within.x && point.y >= within.y && point.x + size.width <= within.x + within.width && point.y + size.height <= within.y + within.height);
   // True when every cell of the ring sticks out of the visible area, and so every cell of the rings after it.
   const ringHidden = (ring: number) => !!within && origin.x - ring * stepX < within.x && origin.x + ring * stepX + size.width > within.x + within.width
@@ -56,5 +60,5 @@ export function findOpenPosition(center: PlacementPoint, size: PlacementSize, oc
   if (best) return { x: best.x, y: best.y };
   // Everything near the view is taken (for example by a very large group): place the node just right of all occupied space.
   const right = Math.max(...occupied.map(rect => rect.x + rect.width));
-  return { x: Math.round(right + gap * 2), y: origin.y };
+  return { x: Math.round(right + spacing.x), y: origin.y };
 }

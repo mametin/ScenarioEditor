@@ -1,0 +1,118 @@
+import { describe, expect, it } from 'vitest';
+import { edgeRoute, roundedPolyline, type CardBox } from '../components/graph/edgeRoute';
+
+/** Every point written in the path, in order. A rounded corner lists its corner point, so consecutive points form the route. */
+const points = (path: string) => {
+  const numbers = path.match(/-?[\d.]+/g)!.map(Number);
+  return Array.from({ length: numbers.length / 2 }, (_, index) => [numbers[index * 2], numbers[index * 2 + 1]] as const);
+};
+/** True when some straight piece of a routed path passes through the inside of the card. */
+const crosses = (path: string, card: CardBox) => points(path).some(([x1, y1], index, all) => {
+  const next = all[index + 1];
+  if (!next) return false;
+  const [x2, y2] = next;
+  return Math.max(x1, x2) > card.left && Math.min(x1, x2) < card.right && Math.max(y1, y2) > card.top && Math.min(y1, y2) < card.bottom;
+});
+/** A 260×128 card at (x, y), with its handles' outer ends 16px outside its left and right edges, as on the canvas. */
+const card = (x: number, y: number) => ({ box: { left: x, right: x + 260, top: y, bottom: y + 128 }, out: [x + 276, y + 64] as const, in: [x - 16, y + 64] as const });
+
+describe('接続線の経路', () => {
+  it('右のカードへの接続はこれまでどおり緩やかな曲線', () => {
+    expect(edgeRoute(260, 64, 544, 64).path).toBe('M 260 64 Q 402 64 544 64');
+    // A card to the lower right keeps the curve too.
+    const a = card(0, 0); const b = card(356, 400);
+    const route = edgeRoute(...a.out, ...b.in, { source: a.box, target: b.box });
+    expect(route.routed).toBe(false);
+    expect(route.path).toContain(' Q ');
+  });
+
+  it('真下のカードへの接続は、2枚のカードの間を通る', () => {
+    const a = card(0, 0); const b = card(0, 176);
+    const route = edgeRoute(...a.out, ...b.in, { source: a.box, target: b.box });
+    expect(route.routed).toBe(true);
+    expect(crosses(route.path, a.box) || crosses(route.path, b.box)).toBe(false);
+    expect(points(route.path).some(([, y]) => y === 152)).toBe(true);
+    expect(route.labelY).toBe(152);
+  });
+
+  it('同じ高さの左のカードへの接続は、両方のカードの上を回る', () => {
+    const a = card(0, 0); const b = card(356, 0);
+    const route = edgeRoute(...b.out, ...a.in, { source: b.box, target: a.box });
+    expect(crosses(route.path, a.box) || crosses(route.path, b.box)).toBe(false);
+    expect(Math.min(...points(route.path).map(([, y]) => y))).toBeLessThan(0);
+    expect(route.path.startsWith('M 632 64')).toBe(true);
+    expect(route.path.endsWith('L -16 64')).toBe(true);
+  });
+
+  it('戻る接続の曲がり角は、隣に並んだカードにかからない', () => {
+    // Three cards in a row with the spacing new cards get: the link from the right one back to the middle one turns in the
+    // space between the cards instead of inside the left one.
+    const left = card(-356, 0); const middle = card(0, 0); const right = card(356, 0);
+    const route = edgeRoute(...right.out, ...middle.in, { source: right.box, target: middle.box });
+    expect([left, middle, right].some(item => crosses(route.path, item.box))).toBe(false);
+  });
+
+  it('間に別の段があっても、その段のカードを横切らない', () => {
+    // An auto-arranged grid (columns 120px apart, rows 48px apart): a link from the bottom row back to the top left passes
+    // between the rows and columns instead of through the middle row.
+    const target = card(0, 0); const source = card(380, 352); const between = [card(0, 176), card(380, 176)];
+    const route = edgeRoute(...source.out, ...target.in, { source: source.box, target: target.box });
+    expect([target, source, ...between].some(item => crosses(route.path, item.box))).toBe(false);
+    const back = edgeRoute(...target.out, ...source.in, { source: target.box, target: source.box });
+    expect(back.routed).toBe(false);
+  });
+
+  it('左下・右上にずれて重なるカードの間も、カードを横切らない', () => {
+    const a = card(0, 0); const b = card(120, 200);
+    for (const route of [edgeRoute(...a.out, ...b.in, { source: a.box, target: b.box }), edgeRoute(...b.out, ...a.in, { source: b.box, target: a.box })]) {
+      expect(route.routed).toBe(true);
+      expect(crosses(route.path, a.box) || crosses(route.path, b.box)).toBe(false);
+    }
+  });
+
+  it('同じカードの間の複数の接続は、別の経路を通り、ラベルも重ならない', () => {
+    const a = card(0, 0); const b = card(356, 0);
+    const one = edgeRoute(...b.out, ...a.in, { track: 0, tracks: 2, source: b.box, target: a.box });
+    const two = edgeRoute(...b.out, ...a.in, { track: 1, tracks: 2, source: b.box, target: a.box });
+    expect(one.path).not.toBe(two.path);
+    expect(Math.abs(one.labelX - two.labelX)).toBeGreaterThan(60);
+  });
+
+  it('上下に並んだカードの往復は、間の同じ所を通らない', () => {
+    const a = card(0, 0); const b = card(0, 176);
+    const down = edgeRoute(...a.out, ...b.in, { lane: -28, track: 0, tracks: 2, source: a.box, target: b.box });
+    const up = edgeRoute(...b.out, ...a.in, { lane: -28, track: 1, tracks: 2, source: b.box, target: a.box });
+    expect(down.labelY).not.toBe(up.labelY);
+    expect(Math.abs(down.labelX - up.labelX)).toBeGreaterThan(60);
+  });
+
+  it('多くの接続が並んでも、2枚のカードの間からはみ出さない', () => {
+    const a = card(0, 0); const b = card(0, 176); const above = card(0, -176);
+    for (let track = 0; track < 5; track++) {
+      const route = edgeRoute(...a.out, ...b.in, { track, tracks: 5, source: a.box, target: b.box });
+      expect(route.labelY > 128 && route.labelY < 176).toBe(true);
+      expect([a, b].some(item => crosses(route.path, item.box))).toBe(false);
+    }
+    // Links back on one row pass above it, below the row above.
+    const c = card(356, 0);
+    for (let track = 0; track < 3; track++) {
+      const route = edgeRoute(...c.out, ...a.in, { track, tracks: 3, source: c.box, target: a.box });
+      expect([a, c, above].some(item => crosses(route.path, item.box))).toBe(false);
+    }
+  });
+
+  it('ほとんど隙間のない左右のカードでも、矢印が逆を向かない', () => {
+    // Cards 10px apart on different rows: the handles overlap, so the line goes around instead of doubling back.
+    const a = card(0, 300); const b = card(270, 0);
+    const route = edgeRoute(...a.out, ...b.in, { source: a.box, target: b.box });
+    expect(route.routed).toBe(true);
+    expect(route.path.endsWith(`L ${b.in[0]} ${b.in[1]}`)).toBe(true);
+    const [last, beforeLast] = [points(route.path).at(-1)!, points(route.path).at(-2)!];
+    expect(last[0]).toBeGreaterThan(beforeLast[0]);
+    expect([a, b].some(item => crosses(route.path, item.box))).toBe(false);
+  });
+
+  it('角は丸め、短い区間では丸めすぎない', () => {
+    expect(roundedPolyline([[0, 0], [10, 0], [10, 100]], 12)).toBe('M 0 0 L 5 0 Q 10 0 10 5 L 10 100');
+  });
+});

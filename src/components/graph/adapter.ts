@@ -6,7 +6,12 @@ export type ResizeNodeEnd = (id: string, params: { x: number; y: number; width: 
 export type ResizeNodeStart = (id: string) => void;
 export type PreviewPart = { kind: 'text'; text: string } | { kind: 'break' } | { kind: 'entity'; entityId: string; text: string };
 export type CardNode = Node<{ title: string; preview: string; previewParts: PreviewPart[]; typeName: string; color: string; tags: string[]; children: number; match: boolean; minWidth: number; minHeight: number; resizable: boolean; onResizeStart?: ResizeNodeStart; onResizeEnd?: ResizeNodeEnd }, 'scenario'>;
-export type ScenarioFlowEdge = Edge<{ lane: number }, 'scenario'>;
+/**
+ * `lane` bends a curve away from the others between the same two cards; it flips with the direction of the connection, so a
+ * curve there and one back bow apart. `track` is the connection's place among the `tracks` connections between the two
+ * cards whatever its direction, for lines routed around the cards, which use the same space both ways.
+ */
+export type ScenarioFlowEdge = Edge<{ lane: number; track: number; tracks: number }, 'scenario'>;
 function plainText(content: Content[], snapshot: Snapshot): string {
   return content.map(item => {
     if (item.kind === 'text') return item.text;
@@ -107,10 +112,11 @@ export function toFlowEdges(data: Snapshot, matches: Set<string>, kinds: Set<str
   for (const edge of data.edges) { const key = [edge.sourceId, edge.targetId].sort().join(':'); pairs.set(key, [...(pairs.get(key) ?? []), edge.id]); }
   return data.edges.map(e => {
     const pair = pairs.get([e.sourceId, e.targetId].sort().join(':'))!;
-    const offset = e.sourceId === e.targetId ? pair.indexOf(e.id) * 40 : (pair.indexOf(e.id) - (pair.length - 1) / 2) * 56 * (e.sourceId > e.targetId ? -1 : 1);
+    const track = pair.indexOf(e.id);
+    const offset = e.sourceId === e.targetId ? track * 40 : (track - (pair.length - 1) / 2) * 56 * (e.sourceId > e.targetId ? -1 : 1);
     const type = data.edgeTypes.find(item => item.id === e.kind);
     const color = type?.color ?? 'var(--accent)';
     const typeName = type?.name ?? e.kind;
-    return { id: e.id, source: e.sourceId, target: e.targetId, type: 'scenario', label: e.label, selected: e.id === selectedId, hidden: !matches.has(e.sourceId) || !matches.has(e.targetId) || !kinds.has(e.kind), markerEnd: { type: MarkerType.ArrowClosed, color }, style: { stroke: color, strokeWidth: e.id === selectedId ? 3 : 1.8, strokeDasharray: e.kind === 'reference' ? '4 5' : e.kind === 'dependency' ? '10 4' : undefined }, data: { lane: offset }, ariaLabel: `${e.label || '接続'} (${typeName})` };
+    return { id: e.id, source: e.sourceId, target: e.targetId, type: 'scenario', label: e.label, selected: e.id === selectedId, hidden: !matches.has(e.sourceId) || !matches.has(e.targetId) || !kinds.has(e.kind), markerEnd: { type: MarkerType.ArrowClosed, color }, style: { stroke: color, strokeWidth: e.id === selectedId ? 3 : 1.8, strokeDasharray: e.kind === 'reference' ? '4 5' : e.kind === 'dependency' ? '10 4' : undefined }, data: { lane: offset, track, tracks: pair.length }, ariaLabel: `${e.label || '接続'} (${typeName})` };
   });
 }

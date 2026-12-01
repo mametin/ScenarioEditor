@@ -97,4 +97,4 @@ html[data-theme="dark"]{--line:color-mix(in srgb,var(--paper),white 18%)}
 html[data-theme="dark"] button:not(.primary){background-color:var(--surface-soft)}
 html[data-theme="dark"] input:not([type="color"]),html[data-theme="dark"] select,html[data-theme="dark"] textarea{background-color:var(--input-bg)}
 /* The minimap shades the part of the graph outside the view; React Flow's default shade is light grey, which glares in dark mode. */
-html[data-theme="dark"] .react-flow{--xy-minimap-mask-background-color:rgb(0 0 0 / 45%)}
+html[data-theme="dark"] .react-flow{--xy-minimap-mask-background-color:rgb(0 0 0 / 45%);--xy-attribution-background-color:transparent}

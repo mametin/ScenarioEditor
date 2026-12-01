@@ -1,7 +1,7 @@
 'use client';
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { flushSync } from 'react-dom';
-import { ReactFlow, Background, Controls, MiniMap, Handle, Position, BaseEdge, NodeResizeControl, applyNodeChanges, type NodeProps, type EdgeProps, type NodeChange, type NodeSelectionChange, type EdgeSelectionChange, type ReactFlowInstance } from '@xyflow/react';
+import { ReactFlow, Background, Controls, MiniMap, Handle, Position, BaseEdge, NodeResizeControl, applyNodeChanges, useInternalNode, type NodeProps, type EdgeProps, type NodeChange, type NodeSelectionChange, type EdgeSelectionChange, type ReactFlowInstance } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 import './graph.css';
 import { type ScenarioEdge, type Snapshot } from '../../domain/schema';
@@ -10,6 +10,7 @@ import { autoArrangeGraph } from '../../domain/layout';
 import { findOpenPosition, type PlacementRect } from '../../domain/placement';
 import { createOrganizerFolder, deleteOrganizerFolder, moveNodesToOrganizerFolder, renameOrganizerFolder } from '../../domain/organization';
 import { keepMeasurements, toFlowEdges, toFlowNodes, type CardNode, type ResizeNodeEnd, type ResizeNodeStart, type ScenarioFlowEdge } from './adapter';
+import { edgeRoute, type CardBox } from './edgeRoute';
 import ColorPicker from '../ColorPicker';
 import { useScreenCommands, type PaletteCommand } from '../workbench/commands';
 import ContextMenu, { type ContextMenuItem } from '../workbench/ContextMenu';
@@ -30,21 +31,23 @@ function NodeCard({ id, data, selected }: NodeProps<CardNode>) {
     <Handle type="source" position={Position.Right} aria-label="接続元" />
   </div>;
 }
+/** Where a card sits on the canvas, for routing connections around it. */
+function cardBox(node: ReturnType<typeof useInternalNode>): CardBox | undefined {
+  if (!node) return undefined;
+  const { x, y } = node.internals.positionAbsolute;
+  const width = node.measured.width ?? (Number(node.style?.width) || 260); const height = node.measured.height ?? (Number(node.style?.height) || 128);
+  return { left: x, right: x + width, top: y, bottom: y + height };
+}
 function FlowEdge({ id, source, target, sourceX: sx, sourceY: sy, targetX: tx, targetY: ty, markerEnd, style, label, data }: EdgeProps<ScenarioFlowEdge>) {
   const lane = data?.lane ?? 0;
   const loop = source === target;
-  const cx = (sx + tx) / 2; const cy = (sy + ty) / 2;
-  const length = Math.max(1, Math.hypot(tx - sx, ty - sy));
-  const bend = lane || (Math.abs(sy - ty) < 10 ? 0 : 25);
-  const qx = cx - (ty - sy) / length * bend; const qy = cy + (tx - sx) / length * bend;
+  const sourceNode = useInternalNode(source); const targetNode = useInternalNode(target);
   const height = 120 + Math.abs(lane);
-  const path = loop ? `M ${sx} ${sy} C ${sx + 90} ${sy - height}, ${tx - 90} ${ty - height}, ${tx} ${ty}` : `M ${sx} ${sy} Q ${qx} ${qy} ${tx} ${ty}`;
-  const tangentLength = Math.max(1, Math.hypot(tx - sx, ty - sy));
-  const normalX = -(ty - sy) / tangentLength; const normalY = (tx - sx) / tangentLength;
-  const normalDirection = normalY > 0 || (Math.abs(normalY) < .35 && normalX < 0) ? -1 : 1;
-  const labelX = loop ? cx : (sx + 2*qx + tx) / 4 + normalX * normalDirection * 20;
-  const labelY = loop ? sy - height * .75 - 20 : (sy + 2*qy + ty) / 4 + normalY * normalDirection * 20;
-  return <BaseEdge id={id} path={path} markerEnd={markerEnd} style={style} label={label} labelX={labelX} labelY={labelY} labelShowBg={false} labelStyle={{ fill: 'var(--ink)', fontSize: 14 }} interactionWidth={24} />;
+  const route = loop
+    ? { path: `M ${sx} ${sy} C ${sx + 90} ${sy - height}, ${tx - 90} ${ty - height}, ${tx} ${ty}`, labelX: (sx + tx) / 2, labelY: sy - height * .75 - 20, routed: false }
+    : edgeRoute(sx, sy, tx, ty, { lane, track: data?.track, tracks: data?.tracks, source: cardBox(sourceNode), target: cardBox(targetNode) });
+  return <BaseEdge id={id} path={route.path} markerEnd={markerEnd} style={style} label={label} labelX={route.labelX} labelY={route.labelY} labelShowBg={route.routed}
+    labelBgStyle={{ fill: 'var(--paper)', fillOpacity: .92 }} labelBgPadding={[5, 2]} labelBgBorderRadius={3} labelStyle={{ fill: 'var(--ink)', fontSize: 14 }} interactionWidth={24} />;
 }
 const nodeTypes = { scenario: NodeCard }; const edgeTypes = { scenario: FlowEdge };
 const resizeHandles = [

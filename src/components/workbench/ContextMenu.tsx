@@ -78,7 +78,7 @@ export default function ContextMenu({ x, y, label, items, onClose }: {
     }}>
     {shown.map((item, index) => item === 'separator'
       ? <div key={`separator-${index}`} className="context-menu__separator" role="separator"/>
-      : <button key={item.label} type="button" role="menuitem" tabIndex={-1} disabled={item.disabled} className={item.danger ? 'is-danger' : undefined}
+      : <button key={`${index}-${item.label}`} type="button" role="menuitem" tabIndex={-1} disabled={item.disabled} className={item.danger ? 'is-danger' : undefined}
         onClick={() => { close.current(true); item.action(); }}>
         <span className="application-menu-check" aria-hidden="true"/><span>{item.label}</span>{item.shortcut && <kbd>{item.shortcut}</kbd>}
       </button>)}
