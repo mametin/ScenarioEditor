@@ -1,5 +1,6 @@
 'use client';
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import { flushSync } from 'react-dom';
 import { ReactFlow, Background, Controls, MiniMap, Handle, Position, BaseEdge, NodeResizeControl, applyNodeChanges, type NodeProps, type EdgeProps, type NodeChange, type NodeSelectionChange, type EdgeSelectionChange, type ReactFlowInstance } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 import './graph.css';
@@ -11,6 +12,7 @@ import { createOrganizerFolder, deleteOrganizerFolder, moveNodesToOrganizerFolde
 import { keepMeasurements, toFlowEdges, toFlowNodes, type CardNode, type ResizeNodeEnd, type ResizeNodeStart, type ScenarioFlowEdge } from './adapter';
 import ColorPicker from '../ColorPicker';
 import { useScreenCommands, type PaletteCommand } from '../workbench/commands';
+import ContextMenu, { type ContextMenuItem } from '../workbench/ContextMenu';
 import RichTextEditor from '../editor/RichTextEditor';
 import FloatingPanel, { type PanelPosition } from './FloatingPanel';
 import { showEntityHover, hideEntityHover } from '../entities/entity-hover';
@@ -74,6 +76,11 @@ export default function GraphEditor({ snapshot, onChange, onWriteNode, onOpenEnt
   const [error, setError] = useState(''); const [newTag, setNewTag] = useState('');
   const [left, setLeft] = useState(true); const [right, setRight] = useState(true); const [rightWidth, setRightWidth] = useState(288);
   const [mobileTab, setMobileTab] = useState('graph');
+  /** The open right-click menu: where it opened and what it is for (a card, a connection, or the empty canvas). */
+  const [menu, setMenu] = useState<{ x: number; y: number; kind: 'node' | 'edge' | 'pane'; id?: string } | null>(null);
+  const menuReturnFocus = useRef<HTMLElement | null>(null);
+  /** Where the right button went down, to tell a right-click (menu) from a right-drag (pan). */
+  const rightPress = useRef<{ x: number; y: number; target: Element } | null>(null);
   /** A node added while the canvas was hidden (the small-screen list or details tab), to bring into view once the canvas shows again. */
   const pendingReveal = useRef<string | undefined>(undefined);
   const [groupColors, setGroupColors] = useState<Record<string, string>>({});
@@ -293,6 +300,14 @@ export default function GraphEditor({ snapshot, onChange, onWriteNode, onOpenEnt
     if (!inGraph || event.defaultPrevented) return;
     if (command && !event.altKey && (key === 'z' || key === 'y')) { event.preventDefault(); travel(key === 'y' || event.shiftKey ? 'redo' : 'undo'); return; }
     if (!atCanvas) return;
+    if ((event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) && !command && !event.altKey) {
+      const pane = canvasRef.current?.querySelector('.react-flow__pane');
+      const item = target?.closest<HTMLElement>('.react-flow__node,.react-flow__edge');
+      const box = (item ?? pane)?.getBoundingClientRect();
+      // Open over the card's lower left, or in the middle of the canvas, where a pointer would have been.
+      if (box && openContextMenu(item ?? pane!, item ? box.left + Math.min(24, box.width / 2) : box.left + box.width / 2, item ? box.top + Math.min(box.height - 8, 40) : box.top + box.height / 2)) event.preventDefault();
+      return;
+    }
     if (command && !event.altKey && !event.shiftKey && key === 'a') { if (!locked) { event.preventDefault(); selectAllNodes(); } return; }
     if (command || event.altKey) return;
     if (event.key === 'Delete' || event.key === 'Backspace') { if (!disabled && !locked && (edge || selected.size)) { event.preventDefault(); removeSelection(); } return; }
@@ -349,6 +364,74 @@ export default function GraphEditor({ snapshot, onChange, onWriteNode, onOpenEnt
   }
   function clearSelection() { setSelected(new Set()); setEdgeId(undefined); setExplorerPreferences(current => ({ ...current, selectedNodeIds: [] })); }
   function toggleConnecting() { setConnecting(!connecting); setSourceId(undefined); }
+  function duplicateNodeById(id: string) {
+    let copy = ''; commit(d => { copy = duplicateNode(d, id); });
+    if (copy) setSelected(new Set([copy]));
+  }
+  /**
+   * Opens the right-click menu for what `element` belongs to: a card, a connection or the empty canvas. A card outside the
+   * selection becomes the selection, as in VS Code's explorer; one inside it keeps the selection, so the menu acts on all.
+   */
+  function openContextMenu(element: Element, x: number, y: number): boolean {
+    if (connecting || locked) return false;
+    // After Shift+drag, React Flow lays a box over the picked cards; a right-click there is meant for those cards.
+    const overSelection = element.closest('.react-flow__nodesselection') ? [...selectedRef.current][0] : undefined;
+    const nodeId = element.closest<HTMLElement>('.react-flow__node')?.dataset.id ?? overSelection;
+    const edgeId = nodeId ? undefined : element.closest<HTMLElement>('.react-flow__edge')?.dataset.id;
+    const kind = nodeId ? 'node' : edgeId ? 'edge' : element.closest('.react-flow__pane') ? 'pane' : undefined;
+    if (!kind) return false;
+    const active = document.activeElement;
+    menuReturnFocus.current = active instanceof HTMLElement && active !== document.body ? active : canvasRef.current;
+    if (nodeId && !selectedRef.current.has(nodeId)) {
+      selectedRef.current = new Set([nodeId]); setSelected(selectedRef.current); setEdgeId(undefined);
+      setExplorerPreferences(current => ({ ...current, selectedNodeId: nodeId, selectedNodeIds: [] }));
+    }
+    if (edgeId) { setEdgeId(edgeId); setSelected(new Set()); }
+    setMenu({ x, y, kind, id: nodeId ?? edgeId });
+    return true;
+  }
+  function closeContextMenu(restoreFocus: boolean) {
+    // Close before an item runs, so a confirmation it shows is not drawn over a menu that is still on screen.
+    flushSync(() => setMenu(null));
+    const previous = menuReturnFocus.current; menuReturnFocus.current = null;
+    if (restoreFocus) (previous?.isConnected ? previous : canvasRef.current)?.focus({ preventScroll: true });
+  }
+  function contextMenuItems(): ContextMenuItem[] {
+    if (!menu) return [];
+    const ctrl = 'Ctrl / ⌘';
+    if (menu.kind === 'node') {
+      const target = snapshot.nodes.find(item => item.id === menu.id);
+      if (!target) return [];
+      const many = selected.size > 1;
+      const single: ContextMenuItem[] = [
+        { label: '本文パネルで編集', action: () => setEditorPanelOpen(true), shortcut: 'ダブルクリック' },
+        ...(onWriteNode ? [{ label: '執筆画面で編集', action: () => onWriteNode(target.id) }] : []),
+        'separator',
+        { label: 'ここから接続', action: () => { setConnecting(true); setSourceId(target.id); }, disabled },
+        { label: '複製', action: () => duplicateNodeById(target.id), disabled },
+      ];
+      return [
+        ...(many ? [{ label: `${selected.size}件をグループ化`, action: groupSelection, disabled }] : single),
+        'separator',
+        { label: many ? `${selected.size}件を削除` : '削除', action: removeSelection, disabled, shortcut: 'Delete', danger: true },
+      ];
+    }
+    if (menu.kind === 'edge') return [
+      { label: '接続を編集', action: () => { setRight(true); setMobileTab('details'); window.requestAnimationFrame(() => document.querySelector<HTMLElement>('.graph-inspector select')?.focus()); } },
+      'separator',
+      { label: '接続を削除', action: removeSelection, disabled, shortcut: 'Delete', danger: true },
+    ];
+    return [
+      { label: 'ここにノードを追加', action: () => addNode({ x: menu.x, y: menu.y }), disabled, shortcut: 'ダブルクリック' },
+      { label: 'すべてのノードを選択', action: selectAllNodes, disabled: !nodes.some(item => !item.hidden), shortcut: `${ctrl} A` },
+      'separator',
+      { label: '全体を表示', action: () => void flow.current?.fitView({ padding: 0.2, maxZoom: 1, duration: 300 }) },
+      { label: '自動整列', action: autoArrange, disabled: disabled || snapshot.nodes.length < 2 },
+      'separator',
+      { label: '元に戻す', action: () => travel('undo'), disabled: disabled || !history.current.canUndo, shortcut: `${ctrl} Z` },
+      { label: 'やり直す', action: () => travel('redo'), disabled: disabled || !history.current.canRedo, shortcut: `${ctrl} Shift Z` },
+    ];
+  }
   // Graph commands for the command palette (Ctrl/⌘+Shift+P), offered only when they can run.
   useScreenCommands(() => {
     const list: PaletteCommand[] = [];
@@ -399,7 +482,19 @@ export default function GraphEditor({ snapshot, onChange, onWriteNode, onOpenEnt
     <div className="graph-panes">
       <ScenarioExplorer snapshot={snapshot} preferences={explorerPreferences} setPreferences={setExplorerPreferences} selectedIds={selected} onToggleNode={toggleNodeSelection} onOpenNode={openNodeFromList} onCreateNode={() => addNode()} onRenameNode={(id, title) => commit(d => updateNode(d, id, { title }))} onReorder={reorderExplorerNode} onBulkTag={(ids, tagId, action) => commit(d => changeNodesTag(d, new Set(ids), tagId, action))} onBulkMove={(ids, parentId) => commit(d => moveNodesToParent(d, parentId, new Set(ids)))} onCreateFolder={(name, parentId) => commit(d => Object.assign(d, createOrganizerFolder(d, name, parentId)))} onRenameFolder={(id, name) => commit(d => Object.assign(d, renameOrganizerFolder(d, id, name)))} onDeleteFolder={id => commit(d => Object.assign(d, deleteOrganizerFolder(d, id)))} onBulkFolderMove={(ids, folderId) => commit(d => Object.assign(d, moveNodesToOrganizerFolder(d, ids, folderId)))} disabled={disabled} className={`graph-list ${left ? '' : 'pane-collapsed'}`} title="ノード" selectionActions={selectionActions}>{explorerExtras}</ScenarioExplorer>
       <div className="graph-center">
-        <div ref={canvasRef} className="flow-canvas" aria-label="シナリオグラフ" tabIndex={-1} onPointerDownCapture={event => { const target = event.target as HTMLElement; if (!target.closest('input,textarea,select,button,[contenteditable="true"]') && !canvasRef.current?.contains(document.activeElement)) canvasRef.current?.focus({ preventScroll: true }); }} onContextMenu={event => event.preventDefault()} onDoubleClick={event => { if (!disabled && !locked && !connecting && (event.target as HTMLElement).classList.contains('react-flow__pane')) addNode({ x: event.clientX, y: event.clientY }); }}>
+        <div ref={canvasRef} className="flow-canvas" aria-label="シナリオグラフ" tabIndex={-1} onPointerDownCapture={event => { const target = event.target as HTMLElement; rightPress.current = event.button === 2 ? { x: event.clientX, y: event.clientY, target } : null; if (!target.closest('input,textarea,select,button,[contenteditable="true"]') && !canvasRef.current?.contains(document.activeElement)) canvasRef.current?.focus({ preventScroll: true }); }}
+          onPointerUpCapture={event => {
+            // A right-click opens the menu; a right-drag pans the canvas instead. The menu opens on release for both, because
+            // macOS and Linux send contextmenu as soon as the button goes down, before a drag can be told apart.
+            const press = rightPress.current;
+            if (event.button !== 2 || !press) return;
+            rightPress.current = null;
+            if (Math.hypot(event.clientX - press.x, event.clientY - press.y) <= 4) openContextMenu(press.target, event.clientX, event.clientY);
+          }} onContextMenu={event => {
+            event.preventDefault();
+            // A long press on a touch screen or pen, or Ctrl+click on a Mac, asks for the menu without the right button.
+            if (event.button === 0 && !rightPress.current) openContextMenu(event.target as Element, event.clientX, event.clientY);
+          }} onDoubleClick={event => { if (!disabled && !locked && !connecting && (event.target as HTMLElement).classList.contains('react-flow__pane')) addNode({ x: event.clientX, y: event.clientY }); }}>
           <ReactFlow<CardNode, ScenarioFlowEdge> nodes={nodes} edges={edges} nodeTypes={nodeTypes} edgeTypes={edgeTypes} onInit={instance => { flow.current = instance; }} fitView fitViewOptions={{ padding: 0.2, maxZoom: 1 }} minZoom={0.15} maxZoom={2} deleteKeyCode={null} selectionKeyCode="Shift" multiSelectionKeyCode={['Control','Meta']} panActivationKeyCode="Space" panOnDrag={[0, 1, 2]} selectionOnDrag={false} zoomOnDoubleClick={false} nodesDraggable={!disabled && !spacePanning && !locked} nodesConnectable={!disabled && !locked} elementsSelectable={!locked} connectOnClick onPaneContextMenu={event => event.preventDefault()}
             onNodesChange={incoming => { const changes = connecting ? incoming.filter(change => change.type !== 'select') : incoming; setNodes(old => { const next = applyNodeChanges(changes, old); nodesRef.current = next; return next; }); const selections = changes.filter((change): change is NodeSelectionChange => change.type === 'select'); if (selections.length) applyCanvasSelection(selections); if (changes.some(c => c.type === 'position' && c.position && c.dragging === undefined) && !dragging.current && !resizing.current) finishMove(changes); }}
             onNodeDragStart={() => { dragging.current = true; }} onNodeDragStop={(_, moved, movedNodes) => finishMove((movedNodes.length ? movedNodes : [moved]).map(n => ({ type: 'position' as const, id: n.id, position: n.position })))}
@@ -437,7 +532,7 @@ export default function GraphEditor({ snapshot, onChange, onWriteNode, onOpenEnt
           <div className="coordinate-fields">{(['x','y'] as const).map(axis => <label key={axis}>{axis.toUpperCase()}<input type="number" aria-label={`${axis.toUpperCase()}座標`} value={Math.round(node.position[axis] * 100)/100} disabled={disabled} onChange={e => { const value = e.target.valueAsNumber; if (Number.isFinite(value)) commit(d => moveNodes(d, new Map([[node.id, { ...node.position, [axis]: value }]]))); }}/></label>)}</div>
           <p className="inspector-note">カードの四隅か辺の中央をドラッグすると、大きさを変えられます。</p>
           <div className="inspector-actions">
-            <button type="button" disabled={disabled} title="本文もコピーした複製を作ります" onClick={() => { let id = ''; commit(d => { id = duplicateNode(d, node.id); }); if (id) setSelected(new Set([id])); }}>ノードを複製</button>
+            <button type="button" disabled={disabled} title="本文もコピーした複製を作ります" onClick={() => duplicateNodeById(node.id)}>ノードを複製</button>
             {snapshot.nodes.some(n => n.parentGroupId === node.id) && <button type="button" disabled={disabled} title="グループを解除します（親ノードは残ります）" onClick={() => commit(d => ungroup(d, node.id))}>グループを解除</button>}
             {node.parentGroupId && <button type="button" disabled={disabled} onClick={() => commit(d => { d.nodes.find(n => n.id === node.id)!.parentGroupId = null; })}>グループから外す</button>}
             <button type="button" className="danger" disabled={disabled} title="選択中のノードと、その接続を削除します（確認あり、Undoで戻せます）" onClick={removeSelection}>{selected.size > 1 ? `${selected.size}件を削除` : 'ノードを削除'}</button>
@@ -445,6 +540,7 @@ export default function GraphEditor({ snapshot, onChange, onWriteNode, onOpenEnt
         </> : <div className="inspector-empty"><h2>物語の一片を選択</h2><p>ノードや接続を選ぶと、ここで編集できます。</p><p>Ctrl/⌘＋クリックやShift＋ドラッグで複数選択すると、一覧の下の選択バーからグループ化やタグの一括変更ができます。</p></div>}
       </aside>
     </div>
+    {menu && <ContextMenu x={menu.x} y={menu.y} label={menu.kind === 'node' ? 'ノードの操作' : menu.kind === 'edge' ? '接続の操作' : 'グラフの操作'} items={contextMenuItems()} onClose={closeContextMenu}/>}
     {editorPanelOpen && node && <FloatingPanel title={`本文：${node.title || '無題'}`} className="graph-text-panel" position={editorPanelPosition} onPositionChange={moveEditorPanel} onClose={() => setEditorPanelOpen(false)} zIndex={41}><RichTextEditor key={node.documentId} snapshot={snapshot} documentId={node.documentId} onChange={onChange} onOpenEntity={onOpenEntity} onOpenNode={openNodeFromList} disabled={disabled}/></FloatingPanel>}
   </section>;
 }

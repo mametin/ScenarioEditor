@@ -18,3 +18,12 @@
   .application-menu-group:last-child .application-menu-panel { left:8px; right:auto; }
   .application-menu-panel button { min-height:44px; }
 }
+/* Right-click menus share the look of the title bar menus, placed at the pointer. */
+.application-menu-panel.context-menu { position:fixed; z-index:200; width:auto; min-width:220px; max-width:min(320px,calc(100vw - 8px)); max-height:calc(100dvh - 8px); }
+.context-menu button.is-danger { color:#a45343; }
+html[data-theme="dark"] .context-menu button.is-danger { color:#e8907e; }
+.context-menu__separator { height:1px; margin:4px 6px; background:var(--line); }
+/* The dark theme gives every button a filled background; menu items stay flat and are coloured only under the pointer or focus. */
+html[data-theme="dark"] .application-menu-panel button:not(.primary):is(:disabled, :not(:hover):not(:focus-visible)) { background-color:transparent; }
+.context-menu:focus { outline:none; }
+@media(max-width:700px) { .context-menu kbd { display:none; } }

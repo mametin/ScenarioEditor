@@ -6,6 +6,7 @@ import { filterNodesByOrganizerFolder } from '../../domain/organization';
 import { normalizeExplorerPreferences, readExplorerPreferences, writeExplorerPreferences, type ExplorerPreferences } from './preferences';
 import ExplorerItemButton from './ExplorerItemButton';
 import { openExplorerNode, revealExplorerNode } from './navigation';
+import ContextMenu, { type ContextMenuItem } from '../workbench/ContextMenu';
 import './explorer.css';
 
 export function useExplorerPreferences(projectId: string, snapshot: Snapshot) {
@@ -53,6 +54,8 @@ export default function ScenarioExplorer({ snapshot, preferences, setPreferences
   const [dropTarget, setDropTarget] = useState<{ id: string; before: boolean } | null>(null);
   const [tagQuery, setTagQuery] = useState('');
   const [renamingId, setRenamingId] = useState<string>();
+  /** The right-click menu of a row, which offers the same actions as the row's ⋯ menu at the pointer. */
+  const [rowMenu, setRowMenu] = useState<{ x: number; y: number; id: string } | null>(null);
   const [renameDraft, setRenameDraft] = useState('');
   const [savedSearchName, setSavedSearchName] = useState('');
   const [bulkTagId, setBulkTagId] = useState('');
@@ -164,7 +167,28 @@ export default function ScenarioExplorer({ snapshot, preferences, setPreferences
     event.preventDefault();
     if (!renamingId) return;
     onRenameNode(renamingId, renameDraft);
+    endRename();
+  }
+  /** Starts renaming a row. A name typed for another row and not yet saved is kept, as VS Code keeps it when focus moves on. */
+  function startRename(id: string) {
+    const node = nodeMap.get(id);
+    if (!node || disabled) return;
+    const editing = renamingId ? nodeMap.get(renamingId) : undefined;
+    if (editing && editing.id !== id && renameDraft !== editing.title) onRenameNode(editing.id, renameDraft);
+    setRenamingId(id); setRenameDraft(node.title);
+  }
+  /**
+   * The rows shown next to a row under the same parent. Moving up or down steps over these only, so a move is never spent
+   * passing a row that the search or a filter hides.
+   */
+  function visibleSiblings(node: Snapshot['nodes'][number]) {
+    return (childMap.get(node.parentGroupId) ?? []).filter(item => visibleIds.has(item.id));
+  }
+  /** Leaves the name field and, as in VS Code, puts focus back on the row so the arrow keys keep working. */
+  function endRename() {
+    const id = renamingId;
     setRenamingId(undefined);
+    if (id) requestAnimationFrame(() => document.getElementById(`scenario-explorer-node-${id}`)?.focus({ preventScroll: true }));
   }
   function handleTreeKeyDown(event: React.KeyboardEvent<HTMLDivElement>) {
     if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229 || (event.target instanceof HTMLElement && event.target.closest('input,textarea,select,[contenteditable="true"]'))) return;
@@ -175,6 +199,8 @@ export default function ScenarioExplorer({ snapshot, preferences, setPreferences
     const hasChildren = (childMap.get(id)?.length ?? 0) > 0;
     const collapsed = !filtersActive && preferences.collapsedNodeIds.includes(id);
     if ((event.ctrlKey || event.metaKey) && event.key === ' ') { event.preventDefault(); toggleNodeSelection(id); }
+    // F2 renames, as in VS Code's explorer.
+    else if (event.key === 'F2' && !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey) { if (!disabled && node) { event.preventDefault(); startRename(id); } }
     else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') { event.preventDefault(); focusIndex(id, event.key === 'ArrowDown' ? 1 : -1); }
     else if (event.key === 'ArrowRight' && hasChildren) {
       event.preventDefault();
@@ -184,9 +210,32 @@ export default function ScenarioExplorer({ snapshot, preferences, setPreferences
       else if (node?.parentGroupId) { event.preventDefault(); document.getElementById(`scenario-explorer-node-${node.parentGroupId}`)?.focus(); }
     }
   }
+  function rowMenuItems(id: string): ContextMenuItem[] {
+    const node = nodeMap.get(id);
+    if (!node) return [];
+    const siblings = visibleSiblings(node);
+    const index = siblings.findIndex(item => item.id === id);
+    return [
+      { label: '開く', action: () => openNode(id), shortcut: 'Enter' },
+      { label: activeSelection.has(id) ? '選択を解除' : '複数選択に追加', action: () => toggleNodeSelection(id), disabled, shortcut: 'Ctrl / ⌘ クリック' },
+      'separator',
+      { label: '名前を変更', action: () => startRename(id), disabled, shortcut: 'F2' },
+      { label: '上へ移動', action: () => onReorder(id, siblings[index - 1]!.id, true), disabled: index <= 0 || disabled },
+      { label: '下へ移動', action: () => onReorder(id, siblings[index + 1]!.id, false), disabled: index < 0 || index === siblings.length - 1 || disabled },
+    ];
+  }
+  /** Opens a row's menu at the pointer, or under the row when the keyboard (Shift+F10 or the menu key) asked for it. */
+  function openRowMenu(event: React.MouseEvent<HTMLElement>, id: string) {
+    event.preventDefault();
+    const row = event.currentTarget.getBoundingClientRect();
+    // Chromium reports a menu asked for from the keyboard with button -1, placed at the middle of the focused element.
+    const fromKeyboard = event.button === -1 || (event.clientX === 0 && event.clientY === 0);
+    const atPointer = !fromKeyboard && event.clientX >= row.left && event.clientX <= row.right && event.clientY >= row.top && event.clientY <= row.bottom;
+    setRowMenu(atPointer ? { x: event.clientX, y: event.clientY, id } : { x: row.left + 24, y: row.bottom, id });
+  }
   function renderNode(node: Snapshot['nodes'][number], depth: number): ReactNode {
     if (!visibleIds.has(node.id)) return null;
-    const siblings = childMap.get(node.parentGroupId) ?? [];
+    const siblings = visibleSiblings(node);
     const siblingIndex = siblings.findIndex(item => item.id === node.id);
     const nodeChildren = childMap.get(node.id) ?? [];
     const isSelected = onToggleNode ? activeSelection.has(node.id) : activeSelection.size ? activeSelection.has(node.id) : preferences.selectedNodeId === node.id;
@@ -194,7 +243,7 @@ export default function ScenarioExplorer({ snapshot, preferences, setPreferences
     const type = snapshot.nodeTypes.find(item => item.id === node.typeId);
     const dropClass = dropTarget?.id === node.id ? (dropTarget.before ? ' explorer-drop-before' : ' explorer-drop-after') : '';
     return <div className="explorer-tree-item" key={node.id}>
-      <div className={`explorer-row${isSelected ? ' is-selected' : ''}${dropClass}`} role="treeitem" aria-level={depth + 1} aria-selected={isSelected} aria-expanded={nodeChildren.length ? !isCollapsed : undefined} data-explorer-node-id={node.id} onDragOver={event => {
+      <div className={`explorer-row${isSelected ? ' is-selected' : ''}${dropClass}`} role="treeitem" aria-level={depth + 1} aria-selected={isSelected} aria-expanded={nodeChildren.length ? !isCollapsed : undefined} data-explorer-node-id={node.id} onContextMenu={event => { if (renamingId !== node.id) openRowMenu(event, node.id); }} onDragOver={event => {
         event.stopPropagation();
         const sourceId = dragId.current ?? event.dataTransfer.getData('text/plain');
         const source = nodeMap.get(sourceId);
@@ -209,13 +258,13 @@ export default function ScenarioExplorer({ snapshot, preferences, setPreferences
         event.preventDefault(); onReorder(sourceId, node.id, event.clientY < event.currentTarget.getBoundingClientRect().top + event.currentTarget.getBoundingClientRect().height / 2); dragId.current = undefined; setDropTarget(null);
       }}>
         {nodeChildren.length > 0 ? <button className="explorer-disclosure" type="button" tabIndex={-1} aria-label={`${node.title || '無題'}を${isCollapsed ? '展開' : '折りたたむ'}`} aria-expanded={!isCollapsed} onClick={() => toggleCollapsed(node.id)}>{isCollapsed && !filtersActive ? '▸' : '▾'}</button> : <span className="explorer-disclosure-spacer"/>}
-        {renamingId === node.id ? <form className="explorer-rename" onSubmit={saveRename}><input autoFocus aria-label="新しいノード名" value={renameDraft} onChange={event => setRenameDraft(event.target.value)} onKeyDown={event => { if (event.key === 'Enter' && (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229)) event.preventDefault(); if (event.key === 'Escape') setRenamingId(undefined); }}/><button type="submit">保存</button><button type="button" onClick={() => setRenamingId(undefined)}>取消</button></form> : <>
+        {renamingId === node.id ? <form className="explorer-rename" onSubmit={saveRename}><input autoFocus aria-label="新しいノード名" value={renameDraft} onChange={event => setRenameDraft(event.target.value)} onKeyDown={event => { if (event.key === 'Enter' && (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229)) event.preventDefault(); if (event.key === 'Escape') endRename(); }}/><button type="submit">保存</button><button type="button" onClick={endRename}>取消</button></form> : <>
           <div className="explorer-drag-target" draggable={!disabled} onDragStart={event => { if (disabled) { event.preventDefault(); return; } event.dataTransfer.effectAllowed = 'move'; event.dataTransfer.setData('text/plain', node.id); dragId.current = node.id; }} onDragEnd={() => { dragId.current = undefined; setDropTarget(null); }}>
             <ExplorerItemButton id={`scenario-explorer-node-${node.id}`} icon={nodeChildren.length ? '▰' : type?.icon || '¶'} name={node.title || '無題'} detail={type?.name ?? 'タイプ未設定'} selected={isSelected} title={`${node.title || '無題'} · ${type?.name ?? ''} · ${node.productionStatus === 'ready' ? '完成' : node.productionStatus === 'review' ? '要確認' : '下書き'} · Ctrl/⌘クリックで複数選択`} onClick={event => { if (event.ctrlKey || event.metaKey) toggleNodeSelection(node.id); else openNode(node.id); }} trailing={<><small className={`explorer-production-status status-${node.productionStatus}`}>{node.productionStatus === 'ready' ? '完成' : node.productionStatus === 'review' ? '要確認' : '下書き'}</small>{nodeChildren.length > 0 && <small className="explorer-child-count">{nodeChildren.length}</small>}</>}/>
           </div>
           <details className="explorer-row-menu"><summary aria-label={`${node.title || '無題'}の操作`} title="項目の操作">⋯</summary><div className="explorer-row-menu__items">
           <button type="button" disabled={disabled} onClick={() => toggleNodeSelection(node.id)}>{activeSelection.has(node.id) ? '選択を解除' : '複数選択に追加'}</button>
-          <button type="button" disabled={disabled} onClick={() => { setRenamingId(node.id); setRenameDraft(node.title); }}>名前を変更</button>
+          <button type="button" disabled={disabled} onClick={() => startRename(node.id)}>名前を変更</button>
           <button type="button" disabled={siblingIndex === 0 || disabled} onClick={() => onReorder(node.id, siblings[siblingIndex - 1]!.id, true)}>上へ移動</button>
           <button type="button" disabled={siblingIndex === siblings.length - 1 || disabled} onClick={() => onReorder(node.id, siblings[siblingIndex + 1]!.id, false)}>下へ移動</button>
           <button type="button" onClick={() => revealNode(node.id)}>一覧で表示</button>
@@ -257,6 +306,11 @@ export default function ScenarioExplorer({ snapshot, preferences, setPreferences
   const rootItems = childMap.get(null) ?? [];
 
   return <><aside className={`scenario-explorer ${className}`} style={{ '--explorer-width': `${preferences.width}px` } as React.CSSProperties}>
+    {rowMenu && <ContextMenu x={rowMenu.x} y={rowMenu.y} label={`${nodeMap.get(rowMenu.id)?.title || '無題'}の操作`} items={rowMenuItems(rowMenu.id)} onClose={restoreFocus => {
+      const id = rowMenu.id; setRowMenu(null);
+      // As in VS Code, focus lands on the row the menu was for, ready for the arrow keys.
+      if (restoreFocus) document.getElementById(`scenario-explorer-node-${id}`)?.focus({ preventScroll: true });
+    }}/>}
     <header className="explorer-header"><h2>{title}<span>{matches.size} / {snapshot.nodes.length}</span></h2><div className="explorer-header-actions">
       <button type="button" className="explorer-icon-button explorer-create" disabled={disabled} aria-label="ノードを追加" title="ノードを追加" onClick={onCreateNode}>＋</button>
       <button type="button" className="explorer-icon-button" aria-label="すべて折りたたむ" title="すべて折りたたむ" onClick={collapseAll}>⊟</button>
