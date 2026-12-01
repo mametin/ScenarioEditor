@@ -49,4 +49,14 @@ describe('グラフ表示の再構築', () => {
     expect(next.find(node => node.id === a)?.selected).toBe(true);
     expect(next.find(node => node.id === b)?.measured).toBeUndefined();
   });
+
+  it('サイズが変わったノードには古い計測値ではなく新しいサイズを使う', () => {
+    const { p, a } = fixture();
+    const previous = toFlowNodes(p, new Set([a]), new Set());
+    previous[0].measured = { width: Number(previous[0].style?.width), height: Number(previous[0].style?.height) };
+    const resized = structuredClone(p);
+    resized.nodes.find(node => node.id === a)!.size = { width: 420, height: 300 };
+    const next = keepMeasurements(toFlowNodes(resized, new Set([a]), new Set()), previous);
+    expect(next.find(node => node.id === a)?.measured).toEqual({ width: 420, height: 300 });
+  });
 });
