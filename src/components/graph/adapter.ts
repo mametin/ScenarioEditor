@@ -87,6 +87,18 @@ export function toFlowNodes(data: Snapshot, matches: Set<string>, selected: Set<
     return { id: n.id, type: 'scenario', position: parent ? { x: n.position.x - parent.position.x, y: n.position.y - parent.position.y } : { ...n.position }, parentId: parent?.id, selected: selected.has(n.id), hidden: !included.has(n.id), style: sizes.get(n.id), data: { title: n.title, preview: doc ? previewText(doc.content, data) : '', previewParts: doc ? previewParts(doc.content, data) : [], typeName: type.name, color: children > 0 ? groupColors[n.id] ?? type.color : type.color, tags: n.tagIds.map(id => data.tags.find(t => t.id === id)?.name ?? ''), children, match: matches.has(n.id), minWidth: minimums.get(n.id)!.width, minHeight: minimums.get(n.id)!.height, resizable, onResizeStart, onResizeEnd } };
   });
 }
+/**
+ * Carries the measured size of existing nodes over to freshly built nodes. React Flow hides a node and drops its
+ * handle positions until it has been measured, so rebuilding nodes without this makes cards and edges flicker
+ * (and swallows clicks) for a frame after every selection or data change.
+ */
+export function keepMeasurements(next: CardNode[], previous: readonly CardNode[]): CardNode[] {
+  const measured = new Map(previous.map(item => [item.id, item.measured]));
+  return next.map(item => {
+    const size = measured.get(item.id);
+    return size?.width && size.height ? { ...item, measured: { width: size.width, height: size.height } } : item;
+  });
+}
 export function toFlowEdges(data: Snapshot, matches: Set<string>, kinds: Set<string>, selectedId?: string): ScenarioFlowEdge[] {
   const pairs = new Map<string, string[]>();
   for (const edge of data.edges) { const key = [edge.sourceId, edge.targetId].sort().join(':'); pairs.set(key, [...(pairs.get(key) ?? []), edge.id]); }
