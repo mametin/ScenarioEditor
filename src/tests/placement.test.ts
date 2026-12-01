@@ -16,6 +16,26 @@ describe('新規ノードの配置', () => {
     expect(Math.hypot(result.x - 370, result.y - 236)).toBeLessThan(400);
   });
 
+  it('中心が埋まっていれば同じ高さの右、次に左へ並べる（接続線がカードの裏を通らない）', () => {
+    const first = { x: 370, y: 236, ...size };
+    const second = findOpenPosition({ x: 500, y: 300 }, size, [first]);
+    expect(second).toEqual({ x: 370 + 260 + 24, y: 236 });
+    const third = findOpenPosition({ x: 500, y: 300 }, size, [first, { ...second, ...size }]);
+    expect(third).toEqual({ x: 370 - 260 - 24, y: 236 });
+    const fourth = findOpenPosition({ x: 500, y: 300 }, size, [first, { ...second, ...size }, { ...third, ...size }]);
+    expect(fourth).toEqual({ x: 370, y: 236 + 128 + 24 });
+  });
+
+  it('見えている範囲の空きを、範囲外のより近い空きより優先する', () => {
+    const first = { x: 370, y: 236, ...size };
+    // A view only a little wider than one card: the cells to the right and left are off screen, the one below is not.
+    const within = { x: 340, y: 100, width: 320, height: 500 };
+    expect(findOpenPosition({ x: 500, y: 300 }, size, [first], { within })).toEqual({ x: 370, y: 236 + 128 + 24 });
+    // With nothing free in view, the nearest cell is used and the caller scrolls to it.
+    const below = { x: 370, y: 388, ...size }; const above = { x: 370, y: 84, ...size };
+    expect(findOpenPosition({ x: 500, y: 300 }, size, [first, below, above], { within })).toEqual({ x: 370 + 260 + 24, y: 236 });
+  });
+
   it('続けて追加しても前に追加したノードと重ならない', () => {
     const occupied: Array<{ x: number; y: number; width: number; height: number }> = [];
     for (let index = 0; index < 6; index++) {

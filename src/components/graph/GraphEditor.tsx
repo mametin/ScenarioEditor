@@ -74,6 +74,8 @@ export default function GraphEditor({ snapshot, onChange, onWriteNode, onOpenEnt
   const [error, setError] = useState(''); const [newTag, setNewTag] = useState('');
   const [left, setLeft] = useState(true); const [right, setRight] = useState(true); const [rightWidth, setRightWidth] = useState(288);
   const [mobileTab, setMobileTab] = useState('graph');
+  /** A node added while the canvas was hidden (the small-screen list or details tab), to bring into view once the canvas shows again. */
+  const pendingReveal = useRef<string | undefined>(undefined);
   const [groupColors, setGroupColors] = useState<Record<string, string>>({});
   const groupColorKey = `scenario-editor-group-colors:${snapshot.project.id}`;
   const panelPositionKey = `scenario-editor-floating-panels:${snapshot.project.id}`;
@@ -140,6 +142,13 @@ export default function GraphEditor({ snapshot, onChange, onWriteNode, onOpenEnt
       if (point && Number.isFinite(point.x) && Number.isFinite(point.y)) setEditorPanelPosition({ x: Number(point.x), y: Number(point.y) });
     } catch { /* Keep the default panel position when local preferences are unavailable. */ }
   }, [panelPositionKey]);
+  // revealNode reads the flow instance and the canvas when it runs, so only the tab change matters here.
+  useEffect(() => {
+    if (mobileTab !== 'graph' || !pendingReveal.current) return;
+    // Wait a frame so the canvas has its size again before the view is measured.
+    const frame = window.requestAnimationFrame(() => { const id = pendingReveal.current; pendingReveal.current = undefined; if (id) revealNode(id); });
+    return () => window.cancelAnimationFrame(frame);
+  }, [mobileTab]);
   const handleResizeStart = useCallback<ResizeNodeStart>(id => resizeStart.current(id), []);
   const handleResizeEnd = useCallback<ResizeNodeEnd>((id, params) => resizeEnd.current(id, params), []);
   useEffect(() => { if (!dragging.current) setNodes(current => keepMeasurements(toFlowNodes(snapshot, matches, selected, groupColors, handleResizeStart, handleResizeEnd, !disabled && !connecting), current)); }, [snapshot, matches, selected, groupColors, handleResizeStart, handleResizeEnd, disabled, connecting]);
@@ -207,24 +216,42 @@ export default function GraphEditor({ snapshot, onChange, onWriteNode, onOpenEnt
   function addNode(screenPoint?: { x: number; y: number }) {
     const rect = canvasRef.current?.getBoundingClientRect();
     // The canvas is hidden (zero-sized) on the small-screen list and details tabs, so fall back to the window centre there.
-    const target = screenPoint ?? (rect?.width && rect.height ? { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 } : { x: window.innerWidth / 2, y: window.innerHeight / 2 });
+    const shown = rect && rect.width && rect.height ? rect : undefined;
+    const target = screenPoint ?? (shown ? { x: shown.left + shown.width / 2, y: shown.top + shown.height / 2 } : { x: window.innerWidth / 2, y: window.innerHeight / 2 });
     const center = target && flow.current ? flow.current.screenToFlowPosition(target) : { x: 210, y: 144 };
-    const point = findOpenPosition(center, { width: 260, height: 128 }, screenPoint ? [] : occupiedRects());
+    // A free spot the user can already see beats a nearer one off screen, so the canvas does not have to scroll to it.
+    let within: PlacementRect | undefined;
+    if (shown && flow.current && !screenPoint) {
+      const margin = 24;
+      const topLeft = flow.current.screenToFlowPosition({ x: shown.left + margin, y: shown.top + margin });
+      const bottomRight = flow.current.screenToFlowPosition({ x: shown.right - margin, y: shown.bottom - margin });
+      within = { ...topLeft, width: bottomRight.x - topLeft.x, height: bottomRight.y - topLeft.y };
+    }
+    const point = findOpenPosition(center, { width: 260, height: 128 }, screenPoint ? [] : occupiedRects(), { within });
     let id = '';
     commit(d => { id = createNode(d, point, `ノード ${d.nodes.length + 1}`, explorerPreferences.typeId || d.nodeTypes[0].id); });
     if (!id) return;
     setSelected(new Set([id])); setExplorerPreferences(current => ({ ...current, selectedNodeId: id, query: '', tagIds: [] })); setEdgeId(undefined);
-    // The nearest free spot can lie outside the view when the middle is crowded, so bring the new card into view.
-    if (!screenPoint) revealArea({ ...point, width: 260, height: 128 });
+    // When the view has no room left, the new card lands just outside it: scroll only that far, so the cards already in view stay there.
+    if (shown && !screenPoint) revealArea({ ...point, width: 260, height: 128 }, 'nearest');
+    else if (!shown) pendingReveal.current = id;
   }
-  /** Scrolls the canvas so a flow-space rectangle is fully visible, keeping the current zoom. Does nothing while the canvas is hidden. */
-  function revealArea({ x, y, width, height }: PlacementRect) {
+  /**
+   * Scrolls the canvas so a flow-space rectangle is fully visible, keeping the current zoom: to the middle for a jump to a node
+   * elsewhere (`center`), or only as far as needed (`nearest`). Does nothing while the canvas is hidden or the area is in view.
+   */
+  function revealArea({ x, y, width, height }: PlacementRect, mode: 'center' | 'nearest' = 'center') {
     const instance = flow.current; const rect = canvasRef.current?.getBoundingClientRect();
     if (!instance || !rect?.width || !rect.height) return;
     const topLeft = instance.flowToScreenPosition({ x, y });
     const bottomRight = instance.flowToScreenPosition({ x: x + width, y: y + height });
-    const visible = topLeft.x >= rect.left && topLeft.y >= rect.top && bottomRight.x <= rect.right && bottomRight.y <= rect.bottom;
-    if (!visible) void instance.setCenter(x + width / 2, y + height / 2, { zoom: instance.getZoom(), duration: 300 });
+    if (topLeft.x >= rect.left && topLeft.y >= rect.top && bottomRight.x <= rect.right && bottomRight.y <= rect.bottom) return;
+    if (mode === 'center') { void instance.setCenter(x + width / 2, y + height / 2, { zoom: instance.getZoom(), duration: 300 }); return; }
+    const margin = 24;
+    // Screen distance to move along one axis: none when that side is in view, else enough to leave a margin (the start edge wins when the area is too big).
+    const shift = (start: number, end: number, min: number, max: number) => start >= min && end <= max ? 0 : start < min || end - start > max - min - 2 * margin ? min + margin - start : max - margin - end;
+    const viewport = instance.getViewport();
+    void instance.setViewport({ x: viewport.x + shift(topLeft.x, bottomRight.x, rect.left, rect.right), y: viewport.y + shift(topLeft.y, bottomRight.y, rect.top, rect.bottom), zoom: viewport.zoom }, { duration: 300 });
   }
   /** Scrolls the canvas to a node that is outside the visible area, keeping the current zoom. */
   function revealNode(id: string) {
@@ -400,17 +427,21 @@ export default function GraphEditor({ snapshot, onChange, onWriteNode, onOpenEnt
       </div>
       {right && <ResizeHandle side="right" width={rightWidth} onResize={setRightWidth}/>}
       <aside className={`graph-inspector ${right ? '' : 'pane-collapsed'}`}><div className="eyebrow">INSPECTOR</div>
-        {edge ? <><h2>接続を編集</h2><label>接続元<select value={edge.sourceId} disabled={disabled} onChange={e => patchEdge({ sourceId: e.target.value })}>{snapshot.nodes.map(n => <option key={n.id} value={n.id}>{n.title || '無題'}</option>)}</select></label><label>接続先<select value={edge.targetId} disabled={disabled} onChange={e => patchEdge({ targetId: e.target.value })}>{snapshot.nodes.map(n => <option key={n.id} value={n.id}>{n.title || '無題'}</option>)}</select></label><label>種類<select value={edge.kind} disabled={disabled} onChange={e => patchEdge({ kind: e.target.value })}>{snapshot.edgeTypes.map(type => <option key={type.id} value={type.id}>{type.name}</option>)}</select></label><label>ラベル<input value={edge.label} disabled={disabled} onChange={e => patchEdge({ label: e.target.value })}/></label><label>条件テキスト<textarea value={edge.condition} disabled={disabled} onChange={e => patchEdge({ condition: e.target.value })}/></label><p className="muted">条件の自動評価は行いません。</p><button className="danger wide" disabled={disabled} onClick={removeSelection}>接続を削除</button></> : node ? <><h2>ノードを編集</h2><p className="muted">選択中のノードは、四隅または辺の中央をドラッグしてサイズを変更できます。</p>{selected.size > 1 && <p>{selected.size}件選択中 · 項目編集は先頭のノード</p>}<label>ノードタイトル<input value={node.title} disabled={disabled} onChange={e => commit(d => updateNode(d, node.id, { title: e.target.value }))}/></label><label>ノードタイプ<select value={node.typeId} disabled={disabled} onChange={e => commit(d => updateNode(d, node.id, { typeId: e.target.value }))}>{snapshot.nodeTypes.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}</select></label><label>制作状態<select value={node.productionStatus} disabled={disabled} onChange={e => commit(d => updateNode(d, node.id, { productionStatus: e.target.value as typeof node.productionStatus }))}><option value="draft">下書き</option><option value="review">要確認</option><option value="ready">完成</option></select></label>
+        {edge ? <><h2>接続を編集</h2><label>接続元<select value={edge.sourceId} disabled={disabled} onChange={e => patchEdge({ sourceId: e.target.value })}>{snapshot.nodes.map(n => <option key={n.id} value={n.id}>{n.title || '無題'}</option>)}</select></label><label>接続先<select value={edge.targetId} disabled={disabled} onChange={e => patchEdge({ targetId: e.target.value })}>{snapshot.nodes.map(n => <option key={n.id} value={n.id}>{n.title || '無題'}</option>)}</select></label><label>種類<select value={edge.kind} disabled={disabled} onChange={e => patchEdge({ kind: e.target.value })}>{snapshot.edgeTypes.map(type => <option key={type.id} value={type.id}>{type.name}</option>)}</select></label><label>ラベル<input value={edge.label} disabled={disabled} onChange={e => patchEdge({ label: e.target.value })}/></label><label>条件テキスト<textarea value={edge.condition} disabled={disabled} onChange={e => patchEdge({ condition: e.target.value })}/></label><p className="muted">条件の自動評価は行いません。</p><button className="danger wide" disabled={disabled} onClick={removeSelection}>接続を削除</button></> : node ? <><h2>ノードを編集</h2>{selected.size > 1 && <p className="inspector-note">{selected.size}件選択中 · 項目編集は先頭のノード</p>}<label>ノードタイトル<input value={node.title} disabled={disabled} onChange={e => commit(d => updateNode(d, node.id, { title: e.target.value }))}/></label>
+          <div className="inspector-pair"><label>ノードタイプ<select value={node.typeId} disabled={disabled} onChange={e => commit(d => updateNode(d, node.id, { typeId: e.target.value }))}>{snapshot.nodeTypes.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}</select></label><label>制作状態<select value={node.productionStatus} disabled={disabled} onChange={e => commit(d => updateNode(d, node.id, { productionStatus: e.target.value as typeof node.productionStatus }))}><option value="draft">下書き</option><option value="review">要確認</option><option value="ready">完成</option></select></label></div>
+          {/* The text is what is edited most, so its two ways in come right after the basics. */}
+          <div className="inspector-actions"><button type="button" title="本文をグラフの上の独立パネルで編集します（ノードのダブルクリックでも開きます）" onClick={() => setEditorPanelOpen(true)}>本文パネルで編集</button>{onWriteNode && <button type="button" title="執筆画面で本文とタイプ別フィールドを編集します" onClick={() => onWriteNode(node.id)}>執筆画面で編集</button>}</div>
           <section className="node-outline-links"><h3>アウトライン</h3>{snapshot.outline.filter(item => item.nodeId === node.id).length ? snapshot.outline.filter(item => item.nodeId === node.id).map(item => <button type="button" key={item.id} onClick={() => onOpenOutline?.(item.id)}>{item.title || '無題の章'} ↗</button>) : <p className="muted">このノードはアウトラインに配置されていません。</p>}<button type="button" className="wide" onClick={() => onOpenOutline?.(snapshot.outline.find(item => item.nodeId === node.id)?.id, node.id)}>{snapshot.outline.some(item => item.nodeId === node.id) ? 'アウトラインで配置箇所を確認' : 'アウトラインに配置する'}</button></section>
-          <button className="wide" type="button" onClick={() => setEditorPanelOpen(true)}>本文を独立パネルで編集</button>
           {snapshot.nodes.some(item => item.parentGroupId === node.id) && <div className="group-color-setting"><ColorPicker label="グループ色" value={groupColors[node.id] ?? snapshot.nodeTypes.find(t => t.id === node.typeId)?.color ?? '#657e6d'} onChange={color => setGroupColor(node.id, color)}/><p className="muted">この色はプロジェクトごとにこのブラウザへ保存されます。</p><button type="button" onClick={() => setGroupColor(node.id)}>タイプ色に戻す</button></div>}
           <fieldset><legend>タグ</legend>{snapshot.tags.map(t => <label className="check" key={t.id}><input type="checkbox" checked={node.tagIds.includes(t.id)} disabled={disabled} onChange={e => commit(d => updateNode(d, node.id, { tagIds: e.target.checked ? [...node.tagIds,t.id] : node.tagIds.filter(id => id !== t.id) }))}/>{t.name}</label>)}<div className="new-tag"><input aria-label="新しいタグ名" value={newTag} onChange={e => setNewTag(e.target.value)} placeholder="タグ名"/><button disabled={!newTag.trim() || disabled} onClick={() => { commit(d => { const tag = d.tags.find(t => t.name === newTag.trim()) ?? { id: crypto.randomUUID(), name: newTag.trim(), color: '#657e6d' }; if (!d.tags.some(t => t.id === tag.id)) d.tags.push(tag); const n = d.nodes.find(n => n.id === node.id)!; if (!n.tagIds.includes(tag.id)) n.tagIds.push(tag.id); }); setNewTag(''); }}>追加</button></div></fieldset>
           <div className="coordinate-fields">{(['x','y'] as const).map(axis => <label key={axis}>{axis.toUpperCase()}<input type="number" aria-label={`${axis.toUpperCase()}座標`} value={Math.round(node.position[axis] * 100)/100} disabled={disabled} onChange={e => { const value = e.target.valueAsNumber; if (Number.isFinite(value)) commit(d => moveNodes(d, new Map([[node.id, { ...node.position, [axis]: value }]]))); }}/></label>)}</div>
-          <button className="wide" disabled={disabled} onClick={() => { let id = ''; commit(d => { id = duplicateNode(d, node.id); }); if (id) setSelected(new Set([id])); }}>ノードを複製（本文もコピー）</button>
-          {snapshot.nodes.some(n => n.parentGroupId === node.id) && <button className="wide" disabled={disabled} onClick={() => commit(d => ungroup(d, node.id))}>グループを解除（親ノードは保持）</button>}
-          {node.parentGroupId && <button className="wide" disabled={disabled} onClick={() => commit(d => { d.nodes.find(n => n.id === node.id)!.parentGroupId = null; })}>グループから外す</button>}
-          <button className="danger wide" disabled={disabled} onClick={removeSelection}>選択ノードを削除</button>
-          <div className="phase-note"><button className="wide" onClick={() => onWriteNode?.(node.id)}>本文・カスタムフィールドを編集</button></div>
+          <p className="inspector-note">カードの四隅か辺の中央をドラッグすると、大きさを変えられます。</p>
+          <div className="inspector-actions">
+            <button type="button" disabled={disabled} title="本文もコピーした複製を作ります" onClick={() => { let id = ''; commit(d => { id = duplicateNode(d, node.id); }); if (id) setSelected(new Set([id])); }}>ノードを複製</button>
+            {snapshot.nodes.some(n => n.parentGroupId === node.id) && <button type="button" disabled={disabled} title="グループを解除します（親ノードは残ります）" onClick={() => commit(d => ungroup(d, node.id))}>グループを解除</button>}
+            {node.parentGroupId && <button type="button" disabled={disabled} onClick={() => commit(d => { d.nodes.find(n => n.id === node.id)!.parentGroupId = null; })}>グループから外す</button>}
+            <button type="button" className="danger" disabled={disabled} title="選択中のノードと、その接続を削除します（確認あり、Undoで戻せます）" onClick={removeSelection}>{selected.size > 1 ? `${selected.size}件を削除` : 'ノードを削除'}</button>
+          </div>
         </> : <div className="inspector-empty"><h2>物語の一片を選択</h2><p>ノードや接続を選ぶと、ここで編集できます。</p><p>Ctrl/⌘＋クリックやShift＋ドラッグで複数選択すると、一覧の下の選択バーからグループ化やタグの一括変更ができます。</p></div>}
       </aside>
     </div>

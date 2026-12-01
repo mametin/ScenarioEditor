@@ -178,3 +178,14 @@ html[data-theme="dark"] body button.primary:hover:not(:disabled) { border-color:
   /* The top spacing lives in the header so the sticky editor toolbar can reach the very top of the page. */
   .app.has-project > .workspace-surface .writing-page > .writing-header { padding-top: 18px; }
 }
+
+/* Graph details panel: 32px controls, type and status side by side, actions in compact two-column groups. */
+@media (min-width: 801px) {
+  .app .graph-inspector input:not([type=checkbox]), .app .graph-inspector select, .app .graph-inspector textarea { padding: 6px 8px; font-size: 13px; line-height: 1.4; }
+}
+.app .graph-inspector h2 { margin-bottom: 12px; font-size: 16px; }
+.inspector-pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 0 8px; }
+/* Two columns at the default width; the 124px minimum fits the longest label (8 characters at 13px), and narrower panels fall back to one column. */
+.inspector-actions { display: grid; grid-template-columns: repeat(auto-fit, minmax(124px, 1fr)); gap: 6px; margin: 0 0 16px; }
+.app .graph-inspector .inspector-actions button { width: 100%; margin: 0; padding-inline: 8px; text-wrap: balance; }
+.app .graph-inspector .inspector-note { margin: 0 0 10px; color: var(--muted); font-size: 12px; line-height: 1.5; }
