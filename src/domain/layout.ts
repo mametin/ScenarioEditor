@@ -62,6 +62,56 @@ function layersFor(ids: string[], links: Array<[string, string]>, leftOf: Readon
   return rank;
 }
 
+/**
+ * How many pairs of links to the right cross, taking each as a straight line between the rows of its two cards. Links back
+ * are left out, since they are drawn around the cards.
+ */
+export function crossingCount(rowOf: ReadonlyMap<string, number>, links: ReadonlyArray<[string, string]>, rank: ReadonlyMap<string, number>): number {
+  const lines = links.filter(([source, target]) => rank.get(source)! < rank.get(target)!)
+    .map(([source, target]) => ({ from: rank.get(source)!, to: rank.get(target)!, start: rowOf.get(source)!, end: rowOf.get(target)! }));
+  const rowAt = (line: typeof lines[number], column: number) => line.start + (line.end - line.start) * (column - line.from) / (line.to - line.from);
+  let count = 0;
+  lines.forEach((a, index) => lines.slice(index + 1).forEach(b => {
+    const from = Math.max(a.from, b.from); const to = Math.min(a.to, b.to);
+    if (from < to && (rowAt(a, from) - rowAt(b, from)) * (rowAt(a, to) - rowAt(b, to)) < 0) count++;
+  }));
+  return count;
+}
+
+/**
+ * Reorders the cards within each column so the links between columns cross less: each card moves towards the average row
+ * of the cards it is linked with in the columns already ordered, sweeping left to right and back a few times (the usual
+ * barycentre method). A card linked to nothing on that side is sorted by the row it is in. The sweeps can make things
+ * worse, so the order with the fewest crossings seen, starting with the order the cards were made in, is the one kept.
+ */
+export function orderToReduceCrossings<Card extends { id: string }>(columns: Card[][], firstRow: readonly number[], links: ReadonlyArray<[string, string]>, rank: ReadonlyMap<string, number>) {
+  const linked = new Map<string, string[]>();
+  for (const [source, target] of links) {
+    linked.set(source, [...(linked.get(source) ?? []), target]);
+    linked.set(target, [...(linked.get(target) ?? []), source]);
+  }
+  const rowOf = new Map<string, number>();
+  const place = (column: number) => columns[column].forEach((node, index) => rowOf.set(node.id, firstRow[column] + index));
+  columns.forEach((_, column) => place(column));
+  let best = columns.map(column => [...column]); let fewest = crossingCount(rowOf, links, rank);
+  for (let pass = 0; pass < 4 && fewest > 0; pass++) {
+    const rightward = pass % 2 === 0;
+    for (let step = 1; step < columns.length; step++) {
+      const column = rightward ? step : columns.length - 1 - step;
+      const keyed = columns[column].map((node, index) => {
+        const rowsLinked = (linked.get(node.id) ?? []).filter(other => rightward ? rank.get(other)! < column : rank.get(other)! > column).map(other => rowOf.get(other)!);
+        return { node, key: rowsLinked.length ? rowsLinked.reduce((sum, row) => sum + row, 0) / rowsLinked.length : firstRow[column] + index };
+      });
+      keyed.sort((a, b) => a.key - b.key);
+      columns[column] = keyed.map(item => item.node);
+      place(column);
+    }
+    const count = crossingCount(rowOf, links, rank);
+    if (count < fewest) { fewest = count; best = columns.map(column => [...column]); }
+  }
+  best.forEach((column, index) => { columns[index] = column; });
+}
+
 /** The most a single card or group adds to the height of a row in the auto-arrange grid. */
 const tallestRow = 256;
 
@@ -156,6 +206,7 @@ export function autoArrangeGraph(snapshot: Snapshot): Snapshot {
     // its own column down instead.
     const rows = Math.max(0, ...columns.map(column => column.length));
     const firstRow = columns.map(column => Math.floor((rows - column.length) / 2));
+    orderToReduceCrossings(columns, firstRow, mapped, rank);
     const rowHeights = Array.from({ length: rows }, () => 0);
     columns.forEach((column, columnIndex) => column.forEach((node, index) => {
       const row = firstRow[columnIndex] + index;

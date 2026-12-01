@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { createProject } from '../domain/project';
 import { connect, createNode } from '../domain/graph';
-import { autoArrangeGraph } from '../domain/layout';
+import { autoArrangeGraph, crossingCount, orderToReduceCrossings } from '../domain/layout';
 import { edgeRoute, type CardBox } from '../components/graph/edgeRoute';
 import { toFlowEdges } from '../components/graph/adapter';
 import type { Snapshot } from '../domain/schema';
@@ -75,6 +75,38 @@ describe('自動整列', () => {
     // d goes below c in their column; e, in the next column, stays in the top row instead of far below.
     expect(at(3).y).toBeGreaterThanOrEqual(at(2).y + 900);
     expect(at(4).y - at(1).y).toBeLessThan(400);
+  });
+
+  it('列の中の順番を、線が交差しないように並べ替える', () => {
+    // a → c and b → d, with d made before c: kept in the order made, the two links would cross.
+    const { project, ids } = scenario(['a', 'b', 'd', 'c'], [[0, 3], [1, 2]]);
+    const arranged = autoArrangeGraph(project);
+    const y = ids.map(id => arranged.nodes.find(node => node.id === id)!.position.y);
+    expect(y[3]).toBe(y[0]);
+    expect(y[2]).toBe(y[1]);
+  });
+
+  it('並べ替えで交差が増えるときは元の順番のままにする', () => {
+    // On small random graphs with links across one or two columns, the barycentre sweeps alone end with more crossings
+    // than they started with in about 1.5% of cases; the order kept never has more.
+    let seed = 11;
+    const random = () => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648; };
+    for (let trial = 0; trial < 3000; trial++) {
+      const width = 3 + Math.floor(random() * 3);
+      const columns = Array.from({ length: width }, (_, column) => Array.from({ length: 1 + Math.floor(random() * 4) }, (_, index) => ({ id: `${column}-${index}` })));
+      const rank = new Map(columns.flatMap((column, index) => column.map(card => [card.id, index] as const)));
+      const links: Array<[string, string]> = [];
+      for (let count = 1 + Math.floor(random() * 9); count > 0; count--) {
+        const from = Math.floor(random() * (width - 1)); const to = from + 1 + Math.floor(random() * Math.min(2, width - 1 - from));
+        links.push([columns[from][Math.floor(random() * columns[from].length)].id, columns[to][Math.floor(random() * columns[to].length)].id]);
+      }
+      const rows = Math.max(...columns.map(column => column.length));
+      const firstRow = columns.map(column => Math.floor((rows - column.length) / 2));
+      const rowsOf = () => new Map(columns.flatMap((column, index) => column.map((card, row) => [card.id, firstRow[index] + row] as const)));
+      const before = crossingCount(rowsOf(), links, rank);
+      orderToReduceCrossings(columns, firstRow, links, rank);
+      expect(crossingCount(rowsOf(), links, rank)).toBeLessThanOrEqual(before);
+    }
   });
 
   it('段は列をまたいでそろい、カードは重ならない', () => {

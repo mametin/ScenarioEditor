@@ -1,5 +1,5 @@
 import { MarkerType, type Node, type Edge } from '@xyflow/react';
-import { type Content, type Snapshot } from '../../domain/schema';
+import { type Content, type ScenarioEdge, type Snapshot } from '../../domain/schema';
 import { resolveReference } from '../../domain/project';
 
 export type ResizeNodeEnd = (id: string, params: { x: number; y: number; width: number; height: number }) => void;
@@ -107,16 +107,23 @@ export function keepMeasurements(next: CardNode[], previous: readonly CardNode[]
     return size?.width && size.height ? { ...item, measured: { width: size.width, height: size.height } } : item;
   });
 }
-export function toFlowEdges(data: Snapshot, matches: Set<string>, kinds: Set<string>, selectedId?: string): ScenarioFlowEdge[] {
+/**
+ * `selectedId` is the selected connection, drawn thickest. Connections to and from the `selectedNodes` are drawn a little
+ * thicker too, so the ones that belong to the selected card stand out where several lines run close together. Both are
+ * listed last, so they are drawn over the others, and keep arrowheads of the usual size (an arrowhead grows with its line).
+ */
+export function toFlowEdges(data: Snapshot, matches: Set<string>, kinds: Set<string>, selectedId?: string, selectedNodes: ReadonlySet<string> = new Set()): ScenarioFlowEdge[] {
   const pairs = new Map<string, string[]>();
   for (const edge of data.edges) { const key = [edge.sourceId, edge.targetId].sort().join(':'); pairs.set(key, [...(pairs.get(key) ?? []), edge.id]); }
-  return data.edges.map(e => {
+  const emphasis = (edge: ScenarioEdge) => edge.id === selectedId ? 2 : selectedNodes.has(edge.sourceId) || selectedNodes.has(edge.targetId) ? 1 : 0;
+  return [...data.edges].sort((a, b) => emphasis(a) - emphasis(b)).map(e => {
     const pair = pairs.get([e.sourceId, e.targetId].sort().join(':'))!;
     const track = pair.indexOf(e.id);
     const offset = e.sourceId === e.targetId ? track * 40 : (track - (pair.length - 1) / 2) * 56 * (e.sourceId > e.targetId ? -1 : 1);
     const type = data.edgeTypes.find(item => item.id === e.kind);
     const color = type?.color ?? 'var(--accent)';
     const typeName = type?.name ?? e.kind;
-    return { id: e.id, source: e.sourceId, target: e.targetId, type: 'scenario', label: e.label, selected: e.id === selectedId, hidden: !matches.has(e.sourceId) || !matches.has(e.targetId) || !kinds.has(e.kind), markerEnd: { type: MarkerType.ArrowClosed, color }, style: { stroke: color, strokeWidth: e.id === selectedId ? 3 : 1.8, strokeDasharray: e.kind === 'reference' ? '4 5' : e.kind === 'dependency' ? '10 4' : undefined }, data: { lane: offset, track, tracks: pair.length }, ariaLabel: `${e.label || '接続'} (${typeName})` };
+    const strokeWidth = [1.8, 2.6, 3][emphasis(e)]; const arrow = 12.5 * 1.8 / strokeWidth;
+    return { id: e.id, source: e.sourceId, target: e.targetId, type: 'scenario', label: e.label, selected: e.id === selectedId, hidden: !matches.has(e.sourceId) || !matches.has(e.targetId) || !kinds.has(e.kind), markerEnd: { type: MarkerType.ArrowClosed, color, width: arrow, height: arrow }, style: { stroke: color, strokeWidth, strokeDasharray: e.kind === 'reference' ? '4 5' : e.kind === 'dependency' ? '10 4' : undefined }, data: { lane: offset, track, tracks: pair.length }, ariaLabel: `${e.label || '接続'} (${typeName})` };
   });
 }

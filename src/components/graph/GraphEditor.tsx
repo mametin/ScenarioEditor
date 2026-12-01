@@ -104,7 +104,7 @@ export default function GraphEditor({ snapshot, onChange, onWriteNode, onOpenEnt
   const resizing = useRef(false);
   const resizeStart = useRef<ResizeNodeStart>(() => {});
   const resizeEnd = useRef<ResizeNodeEnd>(() => {});
-  const edges = useMemo(() => toFlowEdges(snapshot, matches, kinds, edgeId), [snapshot, matches, kinds, edgeId]);
+  const edges = useMemo(() => toFlowEdges(snapshot, matches, kinds, edgeId, selected), [snapshot, matches, kinds, edgeId, selected]);
   useEffect(() => {
     if (!initialSelectedNodeId || initialFocusApplied.current === initialSelectedNodeId || !snapshot.nodes.some(item => item.id === initialSelectedNodeId)) return;
     initialFocusApplied.current = initialSelectedNodeId;
