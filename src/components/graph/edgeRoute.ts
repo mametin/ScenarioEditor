@@ -9,6 +9,16 @@ const stub = 24;
 const clearance = 24;
 /** Space between parallel connections routed around the same two cards. */
 const separation = 8;
+/**
+ * Where links through the space between two rows run, measured up from the top of the lower row: links going up highest,
+ * links passing over the lower row (`clearance`) in the middle, and links coming down lowest. Row tops line up on the grid
+ * auto-arrange and new cards use, whatever the heights of the cards above, so links sharing that space stay apart.
+ */
+const lanes = { up: 36, down: 12 };
+/** The space between rows that auto-arrange and new cards leave. */
+const rowSpace = 48;
+/** A card further down than this below the source has a row of cards between them. */
+const rowReach = 200;
 /** The size of a card that has not been measured yet. */
 const defaultCard = { width: 260, height: 128 };
 
@@ -41,6 +51,13 @@ export type RouteOptions = {
   track?: number;
   /** How many connections there are between the two cards. */
   tracks?: number;
+  /**
+   * The connection's place among the `ways` connections between the same two cards that run the same way. Through the space
+   * between two rows, and over the top of a row, those run side by side around the lane for their direction, clear of the
+   * links going the other way. Without them, the connection is placed by `track` among all `tracks`.
+   */
+  way?: number;
+  ways?: number;
   /** The cards at either end. Without them, a card is taken to be the default size and to end at its handle. */
   source?: CardBox;
   target?: CardBox;
@@ -56,7 +73,7 @@ export type RouteOptions = {
  * share a row), and enters the target from the left. On a grid like the one auto-arrange and new cards use, every part of
  * that route lies in the space between rows and columns, so it does not pass behind the cards in between either.
  */
-export function edgeRoute(sx: number, sy: number, tx: number, ty: number, { lane = 0, track = 0, tracks = 1, source, target }: RouteOptions = {}): EdgeRoute {
+export function edgeRoute(sx: number, sy: number, tx: number, ty: number, { lane = 0, track = 0, tracks = 1, way = track, ways = tracks, source, target }: RouteOptions = {}): EdgeRoute {
   // Handles sit just outside a card, so a card that has not been measured yet is taken to end at its handle.
   const from = source ?? { left: sx - defaultCard.width, right: sx, top: sy - defaultCard.height / 2, bottom: sy + defaultCard.height / 2 };
   const to = target ?? { left: tx, right: tx + defaultCard.width, top: ty - defaultCard.height / 2, bottom: ty + defaultCard.height / 2 };
@@ -82,12 +99,17 @@ export function edgeRoute(sx: number, sy: number, tx: number, ty: number, { lane
   const out = stub + track * separation;
   const offset = (track - (tracks - 1) / 2) * separation;
   const right = sx + out; const left = tx - out;
-  // The crossing runs next to the source rather than halfway to the target, which could be the middle of a row of cards,
-  // and always inside the space between the two cards.
+  // The crossing runs in the space next to the source rather than halfway to the target, which could be the middle of a
+  // row of cards, in the lane for its direction (see `lanes`), and always inside the space between the two cards. A link
+  // down to a card several rows further down crosses below its own card, where the row below it is expected to start.
+  const within = (y: number, top: number, bottom: number) => Math.min(Math.max(y, top + 4), bottom - 4);
+  const spread = (way - (ways - 1) / 2) * separation;
   let runY: number;
-  if (below) runY = Math.min(Math.max(from.bottom + Math.min(clearance, (to.top - from.bottom) / 2) + offset, from.bottom + 4), to.top - 4);
-  else if (above) runY = Math.min(Math.max(from.top - Math.min(clearance, (from.top - to.bottom) / 2) + offset, to.bottom + 4), from.top - 4);
-  else runY = Math.min(from.top, to.top) - clearance - track * separation;
+  if (below) runY = within((to.top - from.bottom < rowReach ? to.top : from.bottom + rowSpace) - lanes.down + spread, from.bottom, to.top);
+  else if (above) runY = within(from.top - lanes.up + spread, to.bottom, from.top);
+  // Over the top, only links back to the left are routed, unless the two cards overlap side to side and links both ways
+  // share the lane; those are kept apart by `track` instead.
+  else runY = Math.min(from.top, to.top) - clearance + (from.left < to.right && to.left < from.right ? offset : spread);
   // Labels of parallel connections are spread along the run so they do not cover each other.
   const labelX = Math.min(Math.max((right + left) / 2 + offset * 8, left + 24), right - 24);
   return {

@@ -45,7 +45,7 @@ function FlowEdge({ id, source, target, sourceX: sx, sourceY: sy, targetX: tx, t
   const height = 120 + Math.abs(lane);
   const route = loop
     ? { path: `M ${sx} ${sy} C ${sx + 90} ${sy - height}, ${tx - 90} ${ty - height}, ${tx} ${ty}`, labelX: (sx + tx) / 2, labelY: sy - height * .75 - 20, routed: false }
-    : edgeRoute(sx, sy, tx, ty, { lane, track: data?.track, tracks: data?.tracks, source: cardBox(sourceNode), target: cardBox(targetNode) });
+    : edgeRoute(sx, sy, tx, ty, { lane, track: data?.track, tracks: data?.tracks, way: data?.way, ways: data?.ways, source: cardBox(sourceNode), target: cardBox(targetNode) });
   return <BaseEdge id={id} path={route.path} markerEnd={markerEnd} style={style} label={label} labelX={route.labelX} labelY={route.labelY} labelShowBg={route.routed}
     labelBgStyle={{ fill: 'var(--paper)', fillOpacity: .92 }} labelBgPadding={[5, 2]} labelBgBorderRadius={3} labelStyle={{ fill: 'var(--ink)', fontSize: 14 }} interactionWidth={24} />;
 }

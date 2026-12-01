@@ -9,9 +9,10 @@ export type CardNode = Node<{ title: string; preview: string; previewParts: Prev
 /**
  * `lane` bends a curve away from the others between the same two cards; it flips with the direction of the connection, so a
  * curve there and one back bow apart. `track` is the connection's place among the `tracks` connections between the two
- * cards whatever its direction, for lines routed around the cards, which use the same space both ways.
+ * cards whatever its direction, for lines routed around the cards, which use the same space both ways. `way` is its place
+ * among the `ways` of those that run the same way, for the stretch between two rows, where each direction has its own lane.
  */
-export type ScenarioFlowEdge = Edge<{ lane: number; track: number; tracks: number }, 'scenario'>;
+export type ScenarioFlowEdge = Edge<{ lane: number; track: number; tracks: number; way: number; ways: number }, 'scenario'>;
 function plainText(content: Content[], snapshot: Snapshot): string {
   return content.map(item => {
     if (item.kind === 'text') return item.text;
@@ -113,17 +114,18 @@ export function keepMeasurements(next: CardNode[], previous: readonly CardNode[]
  * listed last, so they are drawn over the others, and keep arrowheads of the usual size (an arrowhead grows with its line).
  */
 export function toFlowEdges(data: Snapshot, matches: Set<string>, kinds: Set<string>, selectedId?: string, selectedNodes: ReadonlySet<string> = new Set()): ScenarioFlowEdge[] {
-  const pairs = new Map<string, string[]>();
-  for (const edge of data.edges) { const key = [edge.sourceId, edge.targetId].sort().join(':'); pairs.set(key, [...(pairs.get(key) ?? []), edge.id]); }
+  const pairs = new Map<string, string[]>(); const ways = new Map<string, string[]>();
+  const add = (groups: Map<string, string[]>, key: string, id: string) => groups.set(key, [...(groups.get(key) ?? []), id]);
+  for (const edge of data.edges) { add(pairs, [edge.sourceId, edge.targetId].sort().join(':'), edge.id); add(ways, `${edge.sourceId}:${edge.targetId}`, edge.id); }
   const emphasis = (edge: ScenarioEdge) => edge.id === selectedId ? 2 : selectedNodes.has(edge.sourceId) || selectedNodes.has(edge.targetId) ? 1 : 0;
   return [...data.edges].sort((a, b) => emphasis(a) - emphasis(b)).map(e => {
     const pair = pairs.get([e.sourceId, e.targetId].sort().join(':'))!;
-    const track = pair.indexOf(e.id);
+    const track = pair.indexOf(e.id); const way = ways.get(`${e.sourceId}:${e.targetId}`)!;
     const offset = e.sourceId === e.targetId ? track * 40 : (track - (pair.length - 1) / 2) * 56 * (e.sourceId > e.targetId ? -1 : 1);
     const type = data.edgeTypes.find(item => item.id === e.kind);
     const color = type?.color ?? 'var(--accent)';
     const typeName = type?.name ?? e.kind;
     const strokeWidth = [1.8, 2.6, 3][emphasis(e)]; const arrow = 12.5 * 1.8 / strokeWidth;
-    return { id: e.id, source: e.sourceId, target: e.targetId, type: 'scenario', label: e.label, selected: e.id === selectedId, hidden: !matches.has(e.sourceId) || !matches.has(e.targetId) || !kinds.has(e.kind), markerEnd: { type: MarkerType.ArrowClosed, color, width: arrow, height: arrow }, style: { stroke: color, strokeWidth, strokeDasharray: e.kind === 'reference' ? '4 5' : e.kind === 'dependency' ? '10 4' : undefined }, data: { lane: offset, track, tracks: pair.length }, ariaLabel: `${e.label || '接続'} (${typeName})` };
+    return { id: e.id, source: e.sourceId, target: e.targetId, type: 'scenario', label: e.label, selected: e.id === selectedId, hidden: !matches.has(e.sourceId) || !matches.has(e.targetId) || !kinds.has(e.kind), markerEnd: { type: MarkerType.ArrowClosed, color, width: arrow, height: arrow }, style: { stroke: color, strokeWidth, strokeDasharray: e.kind === 'reference' ? '4 5' : e.kind === 'dependency' ? '10 4' : undefined }, data: { lane: offset, track, tracks: pair.length, way: way.indexOf(e.id), ways: way.length }, ariaLabel: `${e.label || '接続'} (${typeName})` };
   });
 }

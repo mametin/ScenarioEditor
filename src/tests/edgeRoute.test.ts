@@ -31,8 +31,9 @@ describe('接続線の経路', () => {
     const route = edgeRoute(...a.out, ...b.in, { source: a.box, target: b.box });
     expect(route.routed).toBe(true);
     expect(crosses(route.path, a.box) || crosses(route.path, b.box)).toBe(false);
-    expect(points(route.path).some(([, y]) => y === 152)).toBe(true);
-    expect(route.labelY).toBe(152);
+    // In the lower part of the 48px space between the cards, since it goes down.
+    expect(points(route.path).some(([, y]) => y === 164)).toBe(true);
+    expect(route.labelY).toBe(164);
   });
 
   it('同じ高さの左のカードへの接続は、両方のカードの上を回る', () => {
@@ -60,6 +61,48 @@ describe('接続線の経路', () => {
     expect([target, source, ...between].some(item => crosses(route.path, item.box))).toBe(false);
     const back = edgeRoute(...target.out, ...source.in, { source: target.box, target: source.box });
     expect(back.routed).toBe(false);
+  });
+
+  it('同じ段の間を通る上向きと下向きの線は離れて通る', () => {
+    // A hub in the top row, a card below it to the right, and a card further right on the top row (as auto-arrange lays out
+    // a hub the players return to): the link from the lower card up to the hub and the one from the right card down to the
+    // lower card cross the same space between the rows.
+    // The same with a taller hub, or a taller row above, which leaves more space between the rows.
+    for (const [hubHeight, lowerTop] of [[128, 176], [152, 200], [128, 192], [152, 224]]) {
+      const hub = card(380, 0); hub.box.bottom = hubHeight;
+      const lower = card(760, lowerTop); const right = card(1140, 0);
+      const up = edgeRoute(...lower.out, ...hub.in, { source: lower.box, target: hub.box });
+      const down = edgeRoute(...right.out, ...lower.in, { source: right.box, target: lower.box });
+      // A card further right on the lower row links back to the lower card, after a link forward to it (its second link).
+      const next = card(1140, lowerTop);
+      const over = edgeRoute(...next.out, ...lower.in, { track: 1, tracks: 2, way: 0, ways: 1, source: next.box, target: lower.box });
+      const heights = [up.labelY, over.labelY, down.labelY];
+      expect(heights[1] - heights[0]).toBeGreaterThanOrEqual(12);
+      expect(heights[2] - heights[1]).toBeGreaterThanOrEqual(12);
+      for (const route of [up, down, over]) expect([hub, lower, right, next].some(item => crosses(route.path, item.box))).toBe(false);
+    }
+  });
+
+  it('往復する複数の接続でも、上向きの線はすべて下向きの線より上を通る', () => {
+    // Links between two stacked cards, in the order they were made, numbered as the graph numbers them.
+    const a = card(0, 0); const b = card(0, 176);
+    for (const order of [['down', 'down', 'up'], ['down', 'down', 'down', 'up'], ['down', 'up', 'down', 'up'], ['up', 'up', 'down', 'down']]) {
+      const runs = order.map((direction, track) => {
+        const options = { track, tracks: order.length, way: order.slice(0, track).filter(item => item === direction).length, ways: order.filter(item => item === direction).length };
+        const route = direction === 'down' ? edgeRoute(...a.out, ...b.in, { ...options, source: a.box, target: b.box }) : edgeRoute(...b.out, ...a.in, { ...options, source: b.box, target: a.box });
+        return { direction, y: route.labelY };
+      });
+      const heights = (direction: string) => runs.filter(run => run.direction === direction).map(run => run.y);
+      expect(Math.max(...heights('up')) + 8).toBeLessThanOrEqual(Math.min(...heights('down')));
+      expect(new Set(runs.map(run => run.y)).size).toBe(order.length);
+      for (const run of runs) expect(run.y > 128 && run.y < 176).toBe(true);
+    }
+    // Two cards on one row that overlap side to side send links both ways over the top; those keep apart too.
+    const left = card(0, 0); const right = card(200, 0);
+    const there = edgeRoute(...left.out, ...right.in, { track: 0, tracks: 2, way: 0, ways: 1, source: left.box, target: right.box });
+    const back = edgeRoute(...right.out, ...left.in, { track: 1, tracks: 2, way: 0, ways: 1, source: right.box, target: left.box });
+    expect(there.routed && back.routed).toBe(true);
+    expect(Math.abs(there.labelY - back.labelY)).toBeGreaterThanOrEqual(8);
   });
 
   it('左下・右上にずれて重なるカードの間も、カードを横切らない', () => {
