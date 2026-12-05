@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { edgeRoute, roundedPolyline, type CardBox } from '../components/graph/edgeRoute';
+import { edgeRoute, roundedPolyline, rowSpaceFor, type CardBox } from '../components/graph/edgeRoute';
 
 /** Every point written in the path, in order. A rounded corner lists its corner point, so consecutive points form the route. */
 const points = (path: string) => {
@@ -157,5 +157,38 @@ describe('接続線の経路', () => {
 
   it('角は丸め、短い区間では丸めすぎない', () => {
     expect(roundedPolyline([[0, 0], [10, 0], [10, 100]], 12)).toBe('M 0 0 L 5 0 Q 10 0 10 5 L 10 100');
+  });
+
+  it('同じ2枚の間の4本以上の接続も、段の間で重ならずに通る', () => {
+    /** Heights where `up` links going up and `down` links coming down cross between two stacked cards `space` apart. */
+    const runs = (up: number, down: number, space: number) => {
+      const a = card(0, 0); const b = card(0, 128 + space);
+      const order = [...Array(down).fill('down'), ...Array(up).fill('up')] as string[];
+      return order.map((direction, track) => {
+        const options = { track, tracks: order.length, way: order.slice(0, track).filter(item => item === direction).length, ways: order.filter(item => item === direction).length };
+        const route = direction === 'down' ? edgeRoute(...a.out, ...b.in, { ...options, source: a.box, target: b.box }) : edgeRoute(...b.out, ...a.in, { ...options, source: b.box, target: a.box });
+        expect([a, b].some(item => crosses(route.path, item.box))).toBe(false);
+        return { direction, y: route.labelY };
+      });
+    };
+    const closest = (ys: number[]) => Math.min(...[...ys].sort((x, y) => x - y).slice(1).map((y, index, all) => y - [...ys].sort((p, q) => p - q)[index]));
+    for (const [up, down] of [[4, 0], [0, 4], [4, 4], [6, 2], [2, 6], [5, 5]]) {
+      // In the space auto-arrange leaves for them, the links run the usual distance apart, ups above downs.
+      const space = rowSpaceFor(up, down);
+      const wide = runs(up, down, space);
+      expect(closest(wide.map(run => run.y))).toBeGreaterThanOrEqual(8);
+      for (const run of wide) expect(run.y > 128 && run.y < 128 + space).toBe(true);
+      const ups = wide.filter(run => run.direction === 'up').map(run => run.y); const downs = wide.filter(run => run.direction === 'down').map(run => run.y);
+      if (ups.length && downs.length) expect(Math.max(...ups)).toBeLessThan(Math.min(...downs));
+      // The line over the top of the lower row (24px above it) stays clear of them.
+      for (const run of wide) expect(Math.abs(run.y - (128 + space - 24))).toBeGreaterThanOrEqual(4);
+      // In the usual space, as a user may place the cards, they close up but never run together.
+      const narrow = runs(up, down, 48);
+      expect(closest(narrow.map(run => run.y))).toBeGreaterThanOrEqual(4);
+      for (const run of narrow) expect(run.y > 128 && run.y < 176).toBe(true);
+    }
+    // Up to three each way keep the usual space.
+    expect(rowSpaceFor(3, 3)).toBe(48);
+    expect(rowSpaceFor(4, 0)).toBeGreaterThan(48);
   });
 });

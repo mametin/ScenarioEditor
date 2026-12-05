@@ -1,5 +1,6 @@
 import { parseSnapshot, type ScenarioNode, type Snapshot } from './schema';
 import { resolveReference } from './project';
+import { rowSpace, rowSpaceFor } from '../components/graph/edgeRoute';
 
 type Point = { x: number; y: number };
 type Size = { width: number; height: number };
@@ -166,14 +167,15 @@ export function autoArrangeGraph(snapshot: Snapshot): Snapshot {
     const startX = parentId ? 40 : 72;
     const startY = parentId ? 68 : 72;
     const itemSizes = new Map(siblings.map(node => [node.id, measureNode(node)]));
-    const links = new Set<string>();
+    const links = new Map<string, number>();
     const mapped: Array<[string, string]> = [];
     for (const edge of data.edges) {
       const source = immediateChild(edge.sourceId, parentId);
       const target = immediateChild(edge.targetId, parentId);
       if (!source || !target || source === target) continue;
       const key = `${source}:${target}`;
-      if (!links.has(key)) { links.add(key); mapped.push([source, target]); }
+      if (!links.has(key)) mapped.push([source, target]);
+      links.set(key, (links.get(key) ?? 0) + 1);
     }
 
     const positions = new Map<string, Point>();
@@ -212,8 +214,25 @@ export function autoArrangeGraph(snapshot: Snapshot): Snapshot {
       const row = firstRow[columnIndex] + index;
       rowHeights[row] = Math.max(rowHeights[row], Math.min(itemSizes.get(node.id)!.height, tallestRow));
     }));
+    // Links between a card and one in the next row that is not to its right are drawn through the space between the two
+    // rows, side by side. Where more of them run between two cards than the usual space holds, that space grows to fit.
+    const rowOf = new Map<string, number>(); const columnOf = new Map<string, number>();
+    columns.forEach((column, columnIndex) => column.forEach((node, index) => { rowOf.set(node.id, firstRow[columnIndex] + index); columnOf.set(node.id, columnIndex); }));
+    const spaceAfter = rowHeights.map((): number => gapY);
+    const pairs = new Set(mapped.map(([a, b]) => rowOf.get(a)! < rowOf.get(b)! ? `${a}:${b}` : `${b}:${a}`));
+    for (const pair of pairs) {
+      const [upper, lower] = pair.split(':');
+      if (rowOf.get(lower) !== rowOf.get(upper)! + 1) continue;
+      const up = links.get(`${lower}:${upper}`) ?? 0; const down = links.get(`${upper}:${lower}`) ?? 0;
+      // A link to a card further right is a curve, not drawn through the space between the rows.
+      const upRouted = up > 0 && columnOf.get(upper)! <= columnOf.get(lower)!;
+      const downRouted = down > 0 && columnOf.get(lower)! <= columnOf.get(upper)!;
+      if (!upRouted && !downRouted) continue;
+      const space = rowSpaceFor(upRouted ? up : 0, downRouted ? down : 0);
+      if (space > rowSpace) spaceAfter[rowOf.get(upper)!] = Math.max(spaceAfter[rowOf.get(upper)!], space);
+    }
     const rowY: number[] = []; let nextY = startY;
-    rowHeights.forEach(height => { rowY.push(nextY); nextY += height + gapY; });
+    rowHeights.forEach((height, row) => { rowY.push(nextY); nextY += height + spaceAfter[row]; });
     let x = startX; let bottom = nextY - gapY;
     columns.forEach((column, columnIndex) => {
       let below = -Infinity;
