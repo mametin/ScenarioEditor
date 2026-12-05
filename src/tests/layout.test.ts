@@ -138,4 +138,21 @@ describe('自動整列', () => {
     }
     expect(routed).toBeGreaterThanOrEqual(3);
   });
+
+  it('同じ2枚の間に多くの戻る接続があると、段の間を広げて線を離す', () => {
+    // 開始 leads to two scenes stacked in the next column; the lower one links back to 開始 four times, through the space
+    // between the two rows.
+    const { project, ids } = scenario(['開始', '上', '下', '結末'], [[0, 1], [0, 2], [1, 3], [2, 3], [2, 0], [2, 0], [2, 0], [2, 0]]);
+    const arranged = autoArrangeGraph(project);
+    const box = boxes(arranged);
+    const [start, , lower] = ids.map(id => box.get(id)!);
+    expect(lower.top - start.bottom).toBeGreaterThan(48);
+    const heights = [0, 1, 2, 3].map(way => edgeRoute(lower.right + 16, (lower.top + lower.bottom) / 2, start.left - 16, (start.top + start.bottom) / 2, { track: way + 1, tracks: 5, way, ways: 4, source: lower, target: start }).labelY).sort((a, b) => a - b);
+    heights.slice(1).forEach((y, index) => expect(y - heights[index]).toBeGreaterThanOrEqual(8));
+    for (const y of heights) expect(y > start.bottom && y < lower.top).toBe(true);
+    // With a single link back, the rows keep the usual space.
+    const one = scenario(['開始', '上', '下', '結末'], [[0, 1], [0, 2], [1, 3], [2, 3], [2, 0]]);
+    const usual = boxes(autoArrangeGraph(one.project));
+    expect(usual.get(one.ids[2])!.top - usual.get(one.ids[0])!.bottom).toBe(48);
+  });
 });
