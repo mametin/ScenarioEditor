@@ -15,8 +15,32 @@ const separation = 8;
  * auto-arrange and new cards use, whatever the heights of the cards above, so links sharing that space stay apart.
  */
 const lanes = { up: 36, down: 12 };
-/** The space between rows that auto-arrange and new cards leave. */
-const rowSpace = 48;
+/** Space kept clear on either side of the line over the top of the lower row, and next to the cards. */
+const margin = 4;
+/** The space between rows that new cards leave, and auto-arrange leaves unless more links need to pass. */
+export const rowSpace = 48;
+/** How many links fit side by side, `separation` apart, below the line over the top of the lower row. */
+const belowLine = Math.floor((clearance - 2 * margin) / separation) + 1;
+/**
+ * The space between two rows that lets every link between a card on the upper row and one on the lower row run `separation`
+ * apart, for `up` links going up and `down` links coming down. Links coming down run below the line over the top of the lower
+ * row while they fit there (three), and links going up run above it. When more come down than fit, they run above the line
+ * too, below the links going up, so the space above the line has to hold all of them.
+ */
+export function rowSpaceFor(up: number, down: number): number {
+  const aboveLine = up + (down > belowLine ? down : 0);
+  return Math.max(rowSpace, clearance + 2 * margin + (aboveLine - 1) * separation);
+}
+/**
+ * The height of the `index`th of `count` links running side by side, `separation` apart and centred on `centre` when there is
+ * room, moved as little as it takes to stay between `top` and `bottom`, and closer together when even that is too little.
+ */
+function laneAt(index: number, count: number, centre: number, top: number, bottom: number): number {
+  if (bottom <= top) return (top + bottom) / 2;
+  const step = count > 1 ? Math.min(separation, (bottom - top) / (count - 1)) : 0;
+  const span = step * (count - 1);
+  return Math.min(Math.max(centre - span / 2, top), bottom - span) + index * step;
+}
 /** A card further down than this below the source has a row of cards between them. */
 const rowReach = 200;
 /** The size of a card that has not been measured yet. */
@@ -102,11 +126,29 @@ export function edgeRoute(sx: number, sy: number, tx: number, ty: number, { lane
   // The crossing runs in the space next to the source rather than halfway to the target, which could be the middle of a
   // row of cards, in the lane for its direction (see `lanes`), and always inside the space between the two cards. A link
   // down to a card several rows further down crosses below its own card, where the row below it is expected to start.
-  const within = (y: number, top: number, bottom: number) => Math.min(Math.max(y, top + 4), bottom - 4);
+  // Between two rows, `lanes` place up to three links each way. More links going up spread upwards into the space above,
+  // which auto-arrange widens to fit them (see `rowSpaceFor`); more links coming down than fit below the line over the top of
+  // the lower row run above it, below the links going up. With too little space they close up rather than run together.
+  // The links the other way between the two cards share the space only when they are routed too, not when they curve to
+  // a card further right. Their handles stick out about as far from the cards as this link's do.
+  const reach = Math.max(0, sx - from.right, to.left - tx);
+  const othersRouted = from.left - reach < to.right + reach + 8;
+  const others = othersRouted ? tracks - ways : 0;
+  const between = (lowerTop: number, upperBottom: number, up: boolean) => {
+    const [ups, downs] = up ? [ways, others] : [others, ways];
+    const high = [upperBottom + margin, lowerTop - clearance - margin] as const;
+    const aboveLine = ups + (downs > belowLine ? downs : 0);
+    // Too many for the space above the line (cards placed by hand close together): all of them share the whole space
+    // between the cards, ups above downs, as far apart as it allows.
+    if ((aboveLine - 1) * separation > high[1] - high[0]) return laneAt(up ? way : ups + way, ups + downs, (upperBottom + lowerTop) / 2, upperBottom + margin, lowerTop - margin);
+    if (up) return laneAt(way, aboveLine, lowerTop - lanes.up, ...high);
+    if (ways <= belowLine) return laneAt(way, ways, lowerTop - lanes.down, lowerTop - clearance + margin, lowerTop - margin);
+    return laneAt(ups + way, aboveLine, lowerTop - lanes.up, ...high);
+  };
   const spread = (way - (ways - 1) / 2) * separation;
   let runY: number;
-  if (below) runY = within((to.top - from.bottom < rowReach ? to.top : from.bottom + rowSpace) - lanes.down + spread, from.bottom, to.top);
-  else if (above) runY = within(from.top - lanes.up + spread, to.bottom, from.top);
+  if (below) runY = to.top - from.bottom < rowReach ? between(to.top, from.bottom, false) : between(from.bottom + rowSpace, from.bottom, false);
+  else if (above) runY = between(from.top, from.top - to.bottom < rowReach ? to.bottom : from.top - rowSpace, true);
   // Over the top, only links back to the left are routed, unless the two cards overlap side to side and links both ways
   // share the lane; those are kept apart by `track` instead.
   else runY = Math.min(from.top, to.top) - clearance + (from.left < to.right && to.left < from.right ? offset : spread);
