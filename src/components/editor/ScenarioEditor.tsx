@@ -147,7 +147,7 @@ function EditorInstance(props: ScenarioEditorProps) {
   function insertReference() { let reference: EntityReference; if (mode === 'alias') { if (!aliasId) return; reference = { entityId, mode, aliasId }; } else if (mode === 'fixed') reference = { entityId, mode, text: fixed }; else reference = { entityId, mode }; editor?.chain().focus().insertContent({ type: 'entityReference', attrs: { reference } }).run(); }
   const off = !editor || !!props.disabled;
   const tool = (label: string, title: string, run: () => void, pressed?: boolean, disabled = off) => <button type="button" title={title} aria-pressed={pressed} disabled={disabled} onClick={run}>{label}</button>;
-  return <section className="scenario-editor"><div className="editor-tools" aria-label="本文の書式">
+  return <section className="scenario-editor"><div className="editor-tools" role="toolbar" aria-label="本文の書式">
     <select aria-label="見出し" title="段落の種類（見出しは Ctrl/⌘+Alt+1〜6、本文は Ctrl/⌘+Alt+0）" value={formatting?.block ?? '0'} disabled={off} onChange={e => { const level = Number(e.target.value); if (level) editor?.chain().focus().setHeading({ level: level as 1|2|3|4|5|6 }).run(); else editor?.chain().focus().setParagraph().run(); }}>{formatting?.block === '' && <option value="" disabled>混在</option>}<option value="0">本文</option>{[1,2,3,4,5,6].map(n => <option key={n} value={n}>見出し {n}</option>)}</select>
     <span className="editor-tools__divider" aria-hidden="true"/>
     {tool('太字', '太字 (Ctrl/⌘+B)', () => editor?.chain().focus().toggleBold().run(), formatting?.bold)}{tool('斜体', '斜体 (Ctrl/⌘+I)', () => editor?.chain().focus().toggleItalic().run(), formatting?.italic)}
