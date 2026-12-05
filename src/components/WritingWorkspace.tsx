@@ -42,6 +42,15 @@ export default function WritingWorkspace({ snapshot, onChange, onOpenEntity, onO
   return <section className={`writing-workspace ${focus ? 'writing-focus' : ''}`} style={{ '--writing-list-width': `${preferences.width}px` } as React.CSSProperties}>
     <nav className="writing-mobile-tabs" aria-label="執筆画面"><button aria-pressed={mobilePanel==='editor'} onClick={()=>setMobilePanel('editor')}>本文</button><button aria-pressed={mobilePanel==='list'} onClick={()=>setMobilePanel('list')}>ノード一覧</button></nav>
     {explorer}
-    <div className={`writing-page ${mobilePanel==='list'?'mobile-hidden':''}`}><button type="button" onClick={() => setFocus(!focus)}>{focus ? '一覧を表示' : '集中執筆'}</button>{node ? <><div className="writing-title-row"><label>ノードタイトル<input value={node.title} onChange={e => onChange(changeGraph(snapshot, d => updateNode(d, node.id, { title: e.target.value })))}/></label><label>制作状態<select aria-label="ノードの制作状態" value={node.productionStatus} onChange={e => onChange(changeGraph(snapshot, d => updateNode(d, node.id, { productionStatus: e.target.value as typeof node.productionStatus })))}><option value="draft">下書き</option><option value="review">要確認</option><option value="ready">完成</option></select></label></div><RichTextEditor key={node.documentId} snapshot={snapshot} documentId={node.documentId} onChange={onChange} onOpenEntity={onOpenEntity} onOpenNode={openNode} onSelectionTextChange={onSelectionTextChange}/><CustomFields snapshot={snapshot} nodeId={node.id} onChange={onChange} onOpenEntity={onOpenEntity} onOpenNode={openNode}/></> : <p>{snapshot.nodes.length ? 'ノードを選択してください。' : 'ノードを作成して執筆を始めてください。'}</p>}</div>
+    <div className={`writing-page ${mobilePanel==='list'?'mobile-hidden':''}`}>
+      {/* One header line, like an editor's title bar: the editable title, the production status and the focus toggle. */}
+      <div className="writing-header">
+        {node && <label className="writing-title"><span className="visually-hidden">ノードタイトル</span><input value={node.title} placeholder="無題のノード" title="ノードタイトル（クリックして編集）" onChange={e => onChange(changeGraph(snapshot, d => updateNode(d, node.id, { title: e.target.value })))}/></label>}
+        <div className="writing-header__actions">
+          {node && <label className="writing-status">制作状態<select aria-label="ノードの制作状態" value={node.productionStatus} onChange={e => onChange(changeGraph(snapshot, d => updateNode(d, node.id, { productionStatus: e.target.value as typeof node.productionStatus })))}><option value="draft">下書き</option><option value="review">要確認</option><option value="ready">完成</option></select></label>}
+          <button type="button" className="writing-focus-toggle" aria-pressed={focus} title={focus ? 'ノード一覧を表示します' : 'ノード一覧を隠して本文に集中します'} onClick={() => setFocus(!focus)}>{focus ? '一覧を表示' : '集中執筆'}</button>
+        </div>
+      </div>
+      {node ? <><RichTextEditor key={node.documentId} snapshot={snapshot} documentId={node.documentId} onChange={onChange} onOpenEntity={onOpenEntity} onOpenNode={openNode} onSelectionTextChange={onSelectionTextChange}/><CustomFields snapshot={snapshot} nodeId={node.id} onChange={onChange} onOpenEntity={onOpenEntity} onOpenNode={openNode}/></> : <p>{snapshot.nodes.length ? 'ノードを選択してください。' : 'ノードを作成して執筆を始めてください。'}</p>}</div>
   </section>;
 }

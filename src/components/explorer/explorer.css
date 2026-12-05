@@ -11,3 +11,39 @@
 .explorer-rename{display:flex;align-items:center;gap:3px;flex:1;min-width:0}.explorer-rename input{flex:1;min-width:0;width:100%;padding:4px 6px;border:1px solid var(--line);border-radius:4px;background:var(--bg);color:var(--ink);font:inherit}.explorer-rename button{padding:4px 6px;font-size:11px}
 .explorer-folders{margin:5px 4px;padding:6px;border:1px solid var(--line);border-radius:6px;font-size:12px}.explorer-folders summary{cursor:pointer}.explorer-folders summary span{color:var(--accent)}.explorer-folders>label{display:grid;gap:3px;margin:7px 0;color:var(--muted)}.explorer-folders select,.explorer-folders input{min-width:0;width:100%;padding:5px 6px;border:1px solid var(--line);border-radius:4px;background:var(--bg);color:var(--ink);font:inherit}.explorer-folders ul{display:grid;gap:4px;max-height:120px;overflow:auto;padding:0;margin:6px 0;list-style:none}.explorer-folders li{display:flex;align-items:center;gap:4px;min-width:0}.explorer-folders li span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.explorer-folders li button,.explorer-folders form button{flex:none;padding:4px 5px;font-size:10px}.explorer-folders form{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) auto;gap:4px;padding-top:6px;border-top:1px solid var(--line)}
 .explorer-item-button .explorer-production-status{flex:none;max-width:none;color:var(--muted);font-size:10px}.explorer-item-button .explorer-production-status.status-review{color:#9b6818}.explorer-item-button .explorer-production-status.status-ready{color:var(--accent)}
+/* VS Code-like explorer: a section header with icon actions, a one-line filter, folded detailed filters, and a selection bar under the tree.
+   Button selectors use three classes so they win over the dark theme's `html[data-theme] button:not(...)` rules. */
+.scenario-explorer .explorer-header{margin:0 2px 6px}
+.scenario-explorer .explorer-header h2{margin:0;font-size:13px;font-weight:600}
+.explorer-header-actions{display:flex;flex:none;gap:2px}
+.scenario-explorer .explorer-header .explorer-icon-button{display:grid;place-items:center;width:26px;height:26px;min-height:0;margin:0;padding:0;border:0;border-radius:4px;background:transparent;color:var(--muted);font-size:15px;line-height:1}
+.scenario-explorer .explorer-header .explorer-icon-button:hover:not(:disabled){background:var(--surface-hover);color:var(--ink)}
+.scenario-explorer .explorer-header .explorer-icon-button:disabled{opacity:.35;cursor:default}
+.explorer-search-row{display:flex;gap:4px;margin:0 2px 6px}
+.scenario-explorer .explorer-search-row .explorer-search-input{flex:1;min-width:0;height:28px;margin:0;padding:3px 8px;border:1px solid var(--line);border-radius:5px;background:var(--input-bg,var(--bg));color:var(--ink);font:inherit;font-size:12px}
+.scenario-explorer .explorer-search-row .explorer-filter-toggle{display:flex;flex:none;align-items:center;gap:4px;height:28px;min-height:0;margin:0;padding:0 8px;border:1px solid var(--line);border-radius:5px;background:transparent;color:var(--muted);font:inherit;font-size:12px}
+.scenario-explorer .explorer-search-row .explorer-filter-toggle:hover{background:var(--surface-hover);color:var(--ink)}
+.scenario-explorer .explorer-search-row .explorer-filter-toggle[aria-expanded=true],.scenario-explorer .explorer-search-row .explorer-filter-toggle.is-active{border-color:color-mix(in srgb,var(--accent) 50%,var(--line));color:var(--ink)}
+.explorer-badge{display:inline-grid;place-items:center;min-width:16px;height:16px;padding:0 4px;border-radius:8px;background:var(--accent);color:#fff;font-size:10px;line-height:1}
+.explorer-filters{display:grid;flex:none;gap:6px;max-height:45%;margin:0 2px 6px;padding:6px;overflow:auto;border:1px solid var(--line);border-radius:6px}
+.explorer-filters[hidden]{display:none}
+.explorer-filters>.explorer-filter-label,.explorer-filters>details{margin:0}
+.explorer-selection{flex:none;max-height:45%;margin:6px 2px 0;padding:6px;overflow:auto;border:1px solid var(--line);border-radius:6px;background:var(--paper);font-size:12px}
+.explorer-selection__bar{display:flex;align-items:center;gap:4px}
+.explorer-selection__bar strong{flex:1;min-width:0;overflow:hidden;font-size:12px;font-weight:600;text-overflow:ellipsis;white-space:nowrap}
+.scenario-explorer .explorer-selection button{min-height:0;padding:3px 8px;font-size:11px;white-space:nowrap}
+.explorer-selection__actions{display:flex;flex-wrap:wrap;gap:4px;margin-top:6px}
+.explorer-selection .explorer-bulk-toolbar{padding-top:6px}
+/* Row actions appear on hover, keyboard focus or selection; touch screens always show them. */
+@media (hover:hover){.explorer-row:not(:hover):not(:focus-within):not(.is-selected) .explorer-row-menu:not([open]) summary{opacity:0}}
+/* Graph-only sections under the tree read as collapsible explorer sections. */
+.graph-explorer-tools{flex:none;margin:6px 2px 0}
+.graph-explorer-tools>details{border-top:1px solid var(--line)}
+.graph-explorer-tools>details>summary{padding:6px 2px;color:var(--muted);font-size:11px;font-weight:600;letter-spacing:.04em;cursor:pointer}
+.graph-explorer-tools>details[open]{max-height:30vh;overflow:auto}
+@media(max-width:800px){
+  .scenario-explorer .explorer-header .explorer-icon-button{width:40px;height:40px;font-size:18px}
+  .scenario-explorer .explorer-search-row .explorer-filter-toggle{height:44px;padding:0 12px;font-size:14px}
+  .scenario-explorer .explorer-search-row .explorer-search-input{height:44px;font-size:16px}
+  .scenario-explorer .explorer-selection button{min-height:40px;padding:6px 12px;font-size:13px}
+}

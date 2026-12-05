@@ -1,0 +1,191 @@
+/*
+ * VS Code-like application shell.
+ * Desktop: a title bar across the top, an activity bar on the left, the editor area, and a status bar across the bottom.
+ * The shell fills the viewport and each area scrolls on its own, so menus, toolbars and the status bar never scroll away.
+ * Selectors that style buttons use three classes so they win over the dark theme's `html[data-theme] button:not(...)` rules.
+ */
+:root {
+  --titlebar-height: 38px;
+  --titlebar-row-height: 38px;
+  --statusbar-height: 24px;
+  --activitybar-width: 48px;
+  --activitybar-expanded-width: 168px;
+  --statusbar-bg: var(--accent);
+  --statusbar-fg: #fff;
+}
+
+.app {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-rows: var(--titlebar-height) minmax(0, 1fr) var(--statusbar-height);
+  height: 100vh;
+  height: 100dvh;
+  overflow: hidden;
+}
+.app > .titlebar { grid-column: 1 / -1; grid-row: 1; }
+.app > .activity-bar { grid-column: 1; grid-row: 2; }
+.app > .workspace, .app > .workspace-surface { grid-column: 2; grid-row: 2; min-width: 0; min-height: 0; }
+.app > .workspace { overflow: auto; }
+.app > .statusbar { grid-column: 1 / -1; grid-row: 3; }
+.app > .ai-assistant { inset: var(--titlebar-height) 0 var(--statusbar-height) auto; }
+
+/* Title bar */
+.titlebar { position: relative; z-index: 90; display: flex; align-items: center; gap: 2px; min-width: 0; padding-right: 8px; border-bottom: 1px solid var(--line); background: var(--surface-toolbar); color: var(--ink); font-size: 13px; line-height: 1.4; }
+.titlebar-brand { display: flex; flex: none; align-items: center; justify-content: center; width: var(--activitybar-width); height: 100%; color: var(--accent); font-size: 18px; text-decoration: none; }
+.titlebar-brand:hover { background: var(--surface-hover); }
+.titlebar-brand:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.titlebar > .application-menu { flex: none; min-height: 0; padding: 0; border: 0; background: transparent; }
+.titlebar .application-menu-group { flex: none; }
+.app .titlebar .application-menu-trigger { min-height: 26px; padding: 2px 9px; border: 0; background: transparent; color: var(--ink); font-size: 13px; line-height: 1.4; white-space: nowrap; }
+.app .titlebar .application-menu-trigger:hover, .app .titlebar .application-menu-trigger[aria-expanded="true"] { background: var(--surface-active); }
+.titlebar-center { display: flex; flex: 1 1 auto; justify-content: center; min-width: 0; padding: 0 12px; }
+.app .titlebar .command-center { display: flex; align-items: center; gap: 8px; width: min(600px, 100%); min-width: 0; height: 26px; min-height: 0; margin: 0; padding: 0 6px 0 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--input-bg); color: var(--muted); font: inherit; font-size: 12px; line-height: 1; text-align: left; cursor: pointer; }
+.app .titlebar .command-center:hover:not(:disabled) { border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); background: var(--surface-hover); color: var(--ink); }
+.app .titlebar .command-center:disabled { justify-content: center; border-color: transparent; background: transparent; opacity: 1; cursor: default; }
+.command-center__icon { flex: none; font-size: 14px; }
+.command-center__title { display: flex; flex: 1 1 auto; justify-content: center; gap: 6px; min-width: 0; }
+.command-center__label { min-width: 0; overflow: hidden; color: var(--ink); font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.command-center:disabled .command-center__label { color: var(--muted); font-weight: 400; }
+.command-center:disabled .command-center__icon, .command-center:disabled kbd { display: none; }
+.command-center__screen { flex: none; color: var(--muted); white-space: nowrap; }
+.command-center__screen::before { content: '— '; }
+.app .titlebar .command-center kbd { flex: none; padding: 0 5px; border: 1px solid var(--line); border-radius: 4px; background: var(--paper); color: var(--muted); font: inherit; font-size: 10px; line-height: 16px; }
+.titlebar > .appearance-controls { flex: none; gap: 4px; }
+.app .titlebar .appearance-settings summary { display: flex; align-items: center; height: 26px; padding: 0 10px; border-radius: 5px; font-size: 12px; line-height: 1; }
+.app .titlebar .theme-toggle, .app .titlebar .focus-toggle { display: inline-flex; align-items: center; gap: 4px; height: 26px; min-height: 0; margin: 0; padding: 0 10px; border-radius: 5px; font-size: 12px; line-height: 1; }
+
+/* Activity bar */
+.activity-bar { display: flex; flex-direction: column; width: var(--activitybar-width); min-height: 0; padding: 4px 0; overflow-x: hidden; overflow-y: auto; border-right: 1px solid var(--line); background: var(--surface-toolbar); scrollbar-width: none; }
+.activity-bar.is-expanded { width: var(--activitybar-expanded-width); }
+.app .activity-bar .activity-bar__item, .app .activity-bar .activity-bar__toggle { position: relative; display: flex; flex: none; align-items: center; gap: 12px; width: 100%; height: 44px; min-height: 0; margin: 0; padding: 0 0 0 13px; border: 0; border-radius: 0; background: transparent; color: var(--muted); font: inherit; font-size: 13px; text-align: left; }
+.app .activity-bar .activity-bar__toggle { height: 36px; margin-top: auto; }
+.activity-bar__item > span, .activity-bar__toggle > span { flex: none; width: 22px; font-size: 19px; line-height: 1; text-align: center; }
+.activity-bar__toggle > span { font-size: 15px; }
+.activity-bar small { min-width: 0; overflow: hidden; font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
+.activity-bar:not(.is-expanded) small { display: none; }
+.app .activity-bar .activity-bar__item:hover:not(:disabled), .app .activity-bar .activity-bar__toggle:hover:not(:disabled) { background: transparent; color: var(--ink); }
+.app .activity-bar .activity-bar__item[aria-current="page"] { color: var(--ink); font-weight: 600; }
+.app .activity-bar .activity-bar__item[aria-current="page"]::before { content: ''; position: absolute; inset: 0 auto 0 0; width: 2px; background: var(--accent); }
+.app .activity-bar .activity-bar__item:focus-visible, .app .activity-bar .activity-bar__toggle:focus-visible { outline: 1px solid var(--accent); outline-offset: -1px; }
+
+/* Status bar */
+.statusbar { display: flex; align-items: stretch; justify-content: space-between; gap: 12px; min-width: 0; height: var(--statusbar-height); padding: 0 4px; overflow: hidden; background: var(--statusbar-bg); color: var(--statusbar-fg); font-size: 12px; line-height: 1; }
+.statusbar.has-error { --statusbar-bg: #b23b2c; }
+.statusbar-group { display: flex; align-items: stretch; min-width: 0; }
+.statusbar-group:last-child { justify-content: flex-end; }
+.statusbar-item { display: inline-flex; flex: none; align-items: center; gap: 5px; padding: 0 8px; color: inherit; text-decoration: none; white-space: nowrap; }
+.app .statusbar button.statusbar-item { height: 100%; min-height: 0; margin: 0; border: 0; border-radius: 0; background: transparent; color: inherit; font: inherit; font-size: 12px; line-height: 1; cursor: pointer; }
+.app .statusbar button.statusbar-item:hover:not(:disabled), .app .statusbar a.statusbar-item:hover { background: rgb(255 255 255 / 16%); }
+.app .statusbar .statusbar-item:focus-visible { outline: 1px solid currentColor; outline-offset: -3px; }
+
+/* Primary buttons keep their colour on hover; the generic `html button:hover` rule used to replace it with a pale surface behind white text. */
+html body button.primary:hover:not(:disabled) { border-color: color-mix(in srgb, var(--accent), #000 18%); background: color-mix(in srgb, var(--accent), #000 18%); color: #fff; }
+html[data-theme="dark"] body button.primary:hover:not(:disabled) { border-color: color-mix(in srgb, var(--accent), #fff 12%); background: color-mix(in srgb, var(--accent), #fff 12%); }
+
+/* Narrow desktop: keep the title bar on one line. */
+@media (max-width: 1000px) {
+  .command-center__screen, .app .titlebar .command-center kbd, .theme-toggle__label { display: none; }
+}
+
+/* Phones: the page scrolls as a whole; the title bar and status bar stay at the top, and the bottom navigation replaces the activity bar. */
+@media (max-width: 700px) {
+  :root { --titlebar-row-height: 42px; --titlebar-height: 82px; }
+  .app { display: flex; flex-direction: column; height: auto; min-height: 100dvh; padding-bottom: calc(70px + env(safe-area-inset-bottom)); overflow: visible; }
+  .app > .workspace { overflow: visible; }
+  .app > .titlebar { position: sticky; top: 0; order: -2; display: grid; flex: none; grid-template-columns: auto minmax(0, 1fr) auto; grid-template-rows: var(--titlebar-row-height) calc(var(--titlebar-height) - var(--titlebar-row-height)); height: var(--titlebar-height); padding: 0 6px 0 0; }
+  .titlebar-brand { grid-row: 1; grid-column: 1; width: 40px; }
+  .titlebar > .application-menu { grid-row: 1; grid-column: 2; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+  .titlebar > .appearance-controls { grid-row: 1; grid-column: 3; }
+  .titlebar-center { grid-row: 2; grid-column: 1 / -1; padding: 0 8px 6px; }
+  .app .titlebar .command-center { width: 100%; height: 32px; }
+  .app .titlebar .application-menu-trigger { min-height: 36px; padding: 4px 8px; }
+  .app > .statusbar { position: sticky; top: var(--titlebar-height); z-index: 89; order: -1; flex: none; }
+  .statusbar-optional { display: none; }
+  .app > .activity-bar, .app .titlebar .focus-toggle { display: none; }
+  .app > .ai-assistant { inset: var(--titlebar-height) 0 0; }
+}
+
+/* Overview: the project list and the save status stay in view while the overview scrolls, like VS Code's side bars. */
+@media (min-width: 701px) {
+  .app > .workspace > .sidebar { position: sticky; top: 0; align-self: start; height: calc(100dvh - var(--titlebar-height) - var(--statusbar-height)); overflow-y: auto; }
+}
+@media (min-width: 1101px) {
+  .app > .workspace > .details { position: sticky; top: 0; align-self: start; height: calc(100dvh - var(--titlebar-height) - var(--statusbar-height)); overflow-y: auto; }
+}
+
+/* Text for screen readers only. */
+.visually-hidden { position: absolute !important; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
+
+/*
+ * One control size across the screens (32px: 13px text, 1.4 line height, 6px padding), like VS Code's settings and side
+ * bars. Plain element selectors keep every component's own sizing (icon buttons, toolbars, tree rows) in charge.
+ * Phones keep the larger touch-sized controls and 16px inputs (smaller text makes iOS zoom in on focus).
+ */
+@media (min-width: 701px) {
+  button, .import { padding: 6px 12px; font-size: 13px; line-height: 1.4; }
+  .app .type-manager input:not([type=checkbox]):not([type=color]), .app .type-manager select,
+  .app .custom-fields input:not([type=checkbox]), .app .custom-fields select,
+  .app .tag-manager input:not([type=checkbox]), .app .tag-manager select,
+  .app .entity-manager input:not([type=checkbox]), .app .entity-manager select,
+  .app .entity-detail > label input, .app .entity-detail > label select,
+  .app .outline-export select, .app .outline-add input, .app .outline-add select,
+  .app .reference-tools select, .app .reference-tools input { padding: 6px 8px; font-size: 13px; line-height: 1.4; }
+}
+
+/* Writing: the node title, its status and the focus toggle share one header line above the editor. */
+.writing-header { display: flex; align-items: center; gap: 12px; margin: 0 0 12px; }
+.writing-title { flex: 1; min-width: 0; margin: 0; }
+.app .writing-header .writing-title input { display: block; width: 100%; margin: 0; padding: 3px 8px; border: 1px solid transparent; border-radius: 5px; background: transparent; color: var(--ink); font-size: 22px; font-weight: 600; line-height: 1.4; }
+.app .writing-header .writing-title input:hover { border-color: var(--line); }
+.app .writing-header .writing-title input:focus { border-color: var(--accent); outline: none; background: var(--input-bg); }
+.writing-header__actions { display: flex; flex: none; align-items: center; gap: 8px; margin-left: auto; }
+.writing-status { display: flex; align-items: center; gap: 6px; margin: 0; color: var(--muted); font-size: 12px; white-space: nowrap; }
+.app .writing-status select { min-height: 28px; padding: 3px 6px; border: 1px solid var(--line); border-radius: 5px; background: var(--input-bg); color: var(--ink); font: inherit; font-size: 13px; }
+.app .writing-header .writing-focus-toggle { min-height: 28px; padding: 3px 10px; font-size: 12px; }
+.app .writing-header .writing-focus-toggle[aria-pressed="true"] { border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); background: color-mix(in srgb, var(--accent) 14%, transparent); }
+
+/*
+ * Editor toolbar: compact ghost buttons in groups; the pressed state follows the cursor. On wider screens it sticks to the
+ * top of the writing page while the text scrolls (phones scroll the whole page instead, so it scrolls along there).
+ * overflow: clip keeps the rounded corners without making the editor its own scroll container.
+ */
+.app .scenario-editor { overflow: clip; }
+.app .scenario-editor .editor-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; padding: 4px 8px; border-bottom: 1px solid var(--line); background: var(--surface-toolbar); }
+.app .scenario-editor .editor-tools button { padding: 3px 8px; border-color: transparent; background: transparent; color: var(--ink); font-size: 12px; line-height: 1.4; }
+.app .scenario-editor .editor-tools button:hover:not(:disabled) { border-color: transparent; background: var(--surface-hover); }
+.app .scenario-editor .editor-tools button[aria-pressed="true"] { border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); background: color-mix(in srgb, var(--accent) 16%, transparent); }
+.app .scenario-editor .editor-tools select { padding: 3px 6px; border: 1px solid var(--line); border-radius: 5px; background: var(--input-bg); color: var(--ink); font-size: 12px; line-height: 1.4; }
+.editor-tools__divider { flex: none; width: 1px; height: 18px; margin: 0 5px; background: var(--line); }
+@media (min-width: 701px) {
+  .app .scenario-editor .editor-tools { position: sticky; top: 0; z-index: 3; }
+  .app .scenario-editor .editor-tools button, .app .scenario-editor .editor-tools select { min-height: 28px; }
+}
+@media (max-width: 700px) {
+  .writing-header { flex-wrap: wrap; gap: 8px; }
+  .writing-title { flex-basis: 100%; }
+  .app .writing-header .writing-title input { font-size: 20px; }
+  .writing-header__actions { width: 100%; justify-content: space-between; margin-left: 0; }
+  .app .writing-status select, .app .writing-header .writing-focus-toggle { min-height: 40px; font-size: 16px; }
+  .editor-tools__divider { display: none; }
+}
+/*
+ * Writing: the page next to the node list is the scroll container. It used to size itself to its content, so a long
+ * text overflowed the clipped writing area and could not be scrolled with the wheel.
+ */
+@media (min-width: 701px) {
+  .app.has-project > .workspace-surface .writing-workspace { grid-template-rows: minmax(0, 1fr); }
+  .app.has-project > .workspace-surface .writing-workspace > .writing-page { align-self: stretch; min-height: 0; padding-top: 0; }
+  /* The top spacing lives in the header so the sticky editor toolbar can reach the very top of the page. */
+  .app.has-project > .workspace-surface .writing-page > .writing-header { padding-top: 18px; }
+}
+
+/* Graph details panel: 32px controls, type and status side by side, actions in compact two-column groups. */
+@media (min-width: 801px) {
+  .app .graph-inspector input:not([type=checkbox]), .app .graph-inspector select, .app .graph-inspector textarea { padding: 6px 8px; font-size: 13px; line-height: 1.4; }
+}
+.app .graph-inspector h2 { margin-bottom: 12px; font-size: 16px; }
+.inspector-pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 0 8px; }
+/* Two columns at the default width; the 124px minimum fits the longest label (8 characters at 13px), and narrower panels fall back to one column. */
+.inspector-actions { display: grid; grid-template-columns: repeat(auto-fit, minmax(124px, 1fr)); gap: 6px; margin: 0 0 16px; }
+.app .graph-inspector .inspector-actions button { width: 100%; margin: 0; padding-inline: 8px; text-wrap: balance; }
+.app .graph-inspector .inspector-note { margin: 0 0 10px; color: var(--muted); font-size: 12px; line-height: 1.5; }

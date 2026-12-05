@@ -9,22 +9,21 @@
 .application-menu-panel button:disabled { opacity:.4; cursor:default; }
 .application-menu-check { flex:0 0 13px; color:var(--accent); }
 .application-menu-panel kbd { margin-left:auto; font:inherit; font-size:11px; color:var(--muted); }
-.app.has-project { grid-template-rows:54px 34px minmax(0,1fr) 25px; }
-.app.has-project > .application-menu { grid-column:1 / -1; grid-row:2; }
-.app.has-project > .activity-bar,.app.has-project > .workspace,.app.has-project > .workspace-surface { grid-row:3; }
-.app.has-project > .bottom { grid-row:4; }
-.app.has-project.navigation-hidden { grid-template-columns:minmax(0,1fr); }
-.app.navigation-hidden > .activity-bar { display:none; }
-.app.has-project.navigation-hidden > .workspace,.app.has-project.navigation-hidden > .workspace-surface { grid-column:1 / -1; }
 .application-help { max-width:min(520px,calc(100vw - 32px)); max-height:80dvh; overflow:auto; padding:24px; background:var(--paper); color:var(--ink); border:1px solid var(--line); border-radius:10px; }
 .application-help::backdrop { background:#0006; }
 .application-help h2 { margin-top:0; }.application-help p { line-height:1.8; }.application-help form { text-align:right; }
-@media(min-width:701px) and (max-width:1100px) { .app.has-project.is-nav-expanded > .activity-bar { top:88px; } }
 @media(max-width:700px) {
-  .app:not(.has-project) > .application-menu { position:relative; top:0; }
-  .application-menu { padding:0 4px; position:sticky; top:52px; min-height:40px; z-index:90; }
   .application-menu .application-menu-trigger { padding:7px 9px; min-height:38px; }
-  .application-menu-panel { position:fixed; top:94px; left:8px; right:auto; width:calc(100vw - 16px); max-width:none; }
+  .application-menu-panel { position:fixed; top:calc(var(--titlebar-row-height) + 4px); left:8px; right:auto; width:calc(100vw - 16px); max-width:none; }
   .application-menu-group:last-child .application-menu-panel { left:8px; right:auto; }
   .application-menu-panel button { min-height:44px; }
 }
+/* Right-click menus share the look of the title bar menus, placed at the pointer. */
+.application-menu-panel.context-menu { position:fixed; z-index:200; width:auto; min-width:220px; max-width:min(320px,calc(100vw - 8px)); max-height:calc(100dvh - 8px); }
+.context-menu button.is-danger { color:#a45343; }
+html[data-theme="dark"] .context-menu button.is-danger { color:#e8907e; }
+.context-menu__separator { height:1px; margin:4px 6px; background:var(--line); }
+/* The dark theme gives every button a filled background; menu items stay flat and are coloured only under the pointer or focus. */
+html[data-theme="dark"] .application-menu-panel button:not(.primary):is(:disabled, :not(:hover):not(:focus-visible)) { background-color:transparent; }
+.context-menu:focus { outline:none; }
+@media(max-width:700px) { .context-menu kbd { display:none; } }

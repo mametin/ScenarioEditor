@@ -3,7 +3,7 @@ import { describe, it, expect } from 'vitest';
 import { createProject } from '../domain/project';
 import { parseSnapshot } from '../domain/schema';
 import { changeGraph, changeNodesTag, connect, createNode, deleteNodes, duplicateNode, filterNodes, GraphHistory, groupNodes, moveNodes, moveNodesToParent, ungroup, updateNode } from '../domain/graph';
-import { toFlowNodes, toFlowEdges } from '../components/graph/adapter';
+import { keepMeasurements, toFlowNodes, toFlowEdges } from '../components/graph/adapter';
 import { ProjectRepository, ScenarioDatabase } from '../storage/database';
 import { createOrganizerFolder, deleteOrganizerFolder } from '../domain/organization';
 
@@ -35,6 +35,34 @@ describe('Undo / Redo', () => {
 });
 describe('React Flowアダプター', () => {
   it('親が先・子が相対座標になるが正本は変化しない', () => { const {p,a,b} = fixture(); const group=groupNodes(p,new Set([a,b])); const original=structuredClone(p); const nodes=toFlowNodes(p,new Set([a]),new Set()); expect(nodes[0].id).toBe(group); expect(nodes.find(n => n.id===a)?.position).toEqual({x:32,y:78}); expect(nodes.find(n => n.id===group)?.hidden).toBe(false); expect(nodes.find(n => n.id===b)?.hidden).toBe(true); expect(p).toEqual(original); });
-  it('多重・逆方向・自己接続に独立した経路を与える', () => { const {p,a,b} = fixture(); connect(p,a,b,'progression'); connect(p,b,a,'reference'); connect(p,a,a,'reference'); connect(p,a,a,'reference'); const edges=toFlowEdges(p,new Set([a,b]),new Set(['progression'])); expect(edges).toHaveLength(4); expect(edges[1].hidden).toBe(true); expect(edges[2].data?.lane).not.toBe(edges[3].data?.lane); expect(edges[0].data?.lane).toBe(edges[1].data?.lane); });
+  it('選択したカードの接続線を少し太くする', () => { const {p,a,b} = fixture(); const c = createNode(p,{ x: 700, y: 100 },'結末'); connect(p,a,b,'progression'); connect(p,b,c,'progression'); const all = new Set([a,b,c]); const kinds = new Set(['progression']); const [first, second] = p.edges.map(edge => edge.id); const widths = (selected: Set<string>, edge?: string) => Object.fromEntries(toFlowEdges(p,all,kinds,edge,selected).map(item => [item.id, item.style?.strokeWidth])); expect(widths(new Set())).toEqual({ [first]: 1.8, [second]: 1.8 }); expect(widths(new Set([a]))).toEqual({ [first]: 2.6, [second]: 1.8 }); expect(widths(new Set([b]))).toEqual({ [first]: 2.6, [second]: 2.6 }); expect(widths(new Set([a]), second)).toEqual({ [first]: 2.6, [second]: 3 });
+    // Emphasised lines are drawn last, over the others, with arrowheads of the usual size.
+    const ordered = toFlowEdges(p,all,kinds,undefined,new Set([c])); expect(ordered.map(item => item.id)).toEqual([first, second]); expect(toFlowEdges(p,all,kinds,undefined,new Set([a])).map(item => item.id)).toEqual([second, first]);
+    const arrows = toFlowEdges(p,all,kinds,second,new Set([a])).map(item => { const marker = item.markerEnd as { width: number }; return marker.width * Number(item.style?.strokeWidth); }); expect(arrows[0]).toBeCloseTo(arrows[1]); });
+  it('多重・逆方向・自己接続に独立した経路を与える', () => { const {p,a,b} = fixture(); connect(p,a,b,'progression'); connect(p,b,a,'reference'); connect(p,a,a,'reference'); connect(p,a,a,'reference'); const edges=toFlowEdges(p,new Set([a,b]),new Set(['progression'])); expect(edges).toHaveLength(4); expect(edges[1].hidden).toBe(true); expect(edges[2].data?.lane).not.toBe(edges[3].data?.lane); expect(edges[0].data?.lane).toBe(edges[1].data?.lane); expect(edges[0].data?.track).not.toBe(edges[1].data?.track); expect(edges.map(edge => [edge.data?.way, edge.data?.ways])).toEqual([[0, 1], [0, 1], [0, 2], [1, 2]]); });
   it('グラフを保存・再接続・Undo保存した後も整合性を保つ', async () => { const db=new ScenarioDatabase(crypto.randomUUID()); try { const repo=new ProjectRepository(db); const {p,a,b}=fixture(); await repo.save(p,0); const h=new GraphHistory(); h.record(p); const next=changeGraph(p,d => { connect(d,a,b,'conditional'); groupNodes(d,new Set([a,b])); }); await repo.save(next,1); db.close(); await db.open(); const restored=(await repo.load(p.project.id))!; expect(restored.snapshot).toEqual(next); await repo.save(h.undo(restored.snapshot)!,2); expect((await repo.load(p.project.id))?.snapshot.nodes).toEqual(p.nodes); } finally { await db.delete(); } });
+});
+
+describe('グラフ表示の再構築', () => {
+  it('再構築したノードへ計測済みサイズを引き継ぎ、未計測のノードはそのままにする', () => {
+    const { p, a, b } = fixture();
+    const previous = toFlowNodes(p, new Set([a, b]), new Set());
+    previous[0].measured = { width: 260, height: 128 };
+    const next = keepMeasurements(toFlowNodes(p, new Set([a, b]), new Set([a])), previous);
+    expect(next.find(node => node.id === a)?.measured).toEqual({ width: 260, height: 128 });
+    expect(next.find(node => node.id === a)?.selected).toBe(true);
+    expect(next.find(node => node.id === b)?.measured).toBeUndefined();
+  });
+
+  it('サイズが変わったノードも直前の計測値を残し、React Flowに再計測させる', () => {
+    const { p, a } = fixture();
+    const previous = toFlowNodes(p, new Set([a]), new Set());
+    const before = { width: Number(previous[0].style?.width), height: Number(previous[0].style?.height) };
+    previous[0].measured = before;
+    const resized = structuredClone(p);
+    resized.nodes.find(node => node.id === a)!.size = { width: 420, height: 300 };
+    const next = keepMeasurements(toFlowNodes(resized, new Set([a]), new Set()), previous).find(node => node.id === a)!;
+    expect(next.style).toMatchObject({ width: 420, height: 300 });
+    expect(next.measured).toEqual(before);
+  });
 });

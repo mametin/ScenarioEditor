@@ -7,6 +7,7 @@ import { ProjectRepository, ScenarioDatabase, type Stored } from '../storage/dat
 import { Autosave, type SaveStatus } from '../storage/autosave';
 import ColorPicker from '../components/ColorPicker';
 import CommandSearch from '../components/CommandSearch';
+import { screenCommands, type PaletteCommand } from '../components/workbench/commands';
 import EditorTabs from '../components/workbench/EditorTabs';
 import ApplicationMenu, { type ApplicationMenuGroup } from '../components/workbench/ApplicationMenu';
 import PinnedReferencePanel from '../components/entities/PinnedReferencePanel';
@@ -43,6 +44,8 @@ export default function Home() {
   const [error, setError] = useState('');
   const [ready, setReady] = useState(false);
   const [busy, setBusy] = useState(false);
+  const busyRef = useRef(false);
+  useEffect(() => { busyRef.current = busy; }, [busy]);
   const [history, setHistory] = useState<Stored[]>([]);
   const [focus, setFocus] = useState(false);
   const [online, setOnline] = useState(true);
@@ -67,8 +70,10 @@ export default function Home() {
   const [bodyFontSize, setBodyFontSize] = useState(18);
   const [themeReady, setThemeReady] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
+  // Each opening starts a fresh dialog, so Ctrl/⌘+Shift+P inside the search switches it to commands as in VS Code.
+  const [quickOpen, setQuickOpen] = useState({ query: '', session: 0 });
   const [navExpanded, setNavExpanded] = useState(false);
-  const [navigationVisible, setNavigationVisible] = useState(false);
+  const [navigationVisible, setNavigationVisible] = useState(true);
   const menuImport = useRef<HTMLInputElement>(null);
   const helpDialog = useRef<HTMLDialogElement>(null);
   const [lastBackupAt, setLastBackupAt] = useState<string>();
@@ -147,9 +152,16 @@ export default function Home() {
     try { localStorage.setItem('scenario-editor-body-font-size', String(bodyFontSize)); } catch { /* Keep this session's preference when browser storage is unavailable. */ }
   }, [bodyFontSize, themeReady]);
   useEffect(() => {
-    try { setNavExpanded(localStorage.getItem('scenario-editor-nav-expanded') === 'true'); }
-    catch { setNavExpanded(false); }
+    try {
+      setNavExpanded(localStorage.getItem('scenario-editor-nav-expanded') === 'true');
+      setNavigationVisible(localStorage.getItem('scenario-editor-activity-bar') !== 'hidden');
+    } catch { setNavExpanded(false); }
   }, []);
+  function toggleActivityBar() {
+    const next = !navigationVisible;
+    setNavigationVisible(next);
+    try { localStorage.setItem('scenario-editor-activity-bar', next ? 'visible' : 'hidden'); } catch { /* Keep the current-session setting when browser storage is unavailable. */ }
+  }
   useEffect(() => {
     if (!active) { setLastBackupAt(undefined); return; }
     try { setLastBackupAt(localStorage.getItem(`scenario-editor-last-json-download:${active.project.id}`) ?? undefined); }
@@ -201,12 +213,28 @@ export default function Home() {
       return { tabs, activeKey };
     });
   }, [active?.nodes, active?.entities]);
+  /** Opens quick open: project search, or the command palette when the query starts with ">". */
+  function openQuickOpen(query: '' | '>') {
+    setQuickOpen(value => ({ query, session: value.session + 1 }));
+    setSearchOpen(true);
+  }
   useEffect(() => {
     const shortcut = (event: KeyboardEvent) => {
-      if (!current.current || !(event.ctrlKey || event.metaKey) || event.altKey || event.key.toLowerCase() !== 'k') return;
+      if (event.isComposing || event.altKey) return;
+      const command = event.ctrlKey || event.metaKey;
+      // Command palette: Ctrl/⌘+Shift+P or F1, as in VS Code. It also works while typing, but not over a modal dialog.
+      // On layouts without Latin letters (Russian, Greek…) the key gives another character, so fall back to the physical key.
+      const key = event.key.toLowerCase();
+      const latinOrCode = (letter: string) => key === letter || (event.code === `Key${letter.toUpperCase()}` && !/^[a-z]$/.test(key));
+      if ((command && event.shiftKey && latinOrCode('p')) || (event.key === 'F1' && !command && !event.shiftKey)) {
+        if (busyRef.current || document.querySelector('dialog[open]')) return;
+        // Holding the keys must not reopen the palette over and over (which would drop what was typed).
+        event.preventDefault(); if (!event.repeat) openQuickOpen('>'); return;
+      }
+      if (!current.current || !command || !latinOrCode('k')) return;
       const target = event.target;
       if (target instanceof HTMLElement && target.closest('input,textarea,select,[contenteditable="true"],[role="textbox"]')) return;
-      event.preventDefault(); setSearchOpen(true);
+      event.preventDefault(); if (!event.repeat) openQuickOpen('');
     };
     window.addEventListener('keydown', shortcut);
     return () => window.removeEventListener('keydown', shortcut);
@@ -392,7 +420,7 @@ export default function Home() {
       { label: '保存履歴を開く', disabled: !active || busy, action: () => void run(async () => { await settle(); setHistory(await repo.current!.revisions(active!.project.id)); setView('overview'); }) },
     ] },
     { label: '編集', items: [
-      { label: 'プロジェクト内を検索…', disabled: !active, shortcut: 'Ctrl / ⌘ K', action: () => setSearchOpen(true) },
+      { label: 'プロジェクト内を検索…', disabled: !active, shortcut: 'Ctrl / ⌘ K', action: () => openQuickOpen('') },
       { label: '本文を編集', disabled: !active || busy, action: () => switchScreen('writing') },
       { label: '設定資料を編集', disabled: !active || busy, action: () => switchScreen('entities') },
       { label: '前の項目へ戻る', disabled: !active || !backHistory.length || busy, action: goBack },
@@ -400,8 +428,9 @@ export default function Home() {
       { label: 'AIアシスタントを開く', disabled: !active || busy, checked: aiPanelOpen, action: () => setAiPanelOpen(value => !value) },
     ] },
     { label: '表示', items: [
+      { label: 'コマンドパレット…', shortcut: 'Ctrl / ⌘ Shift P', action: () => openQuickOpen('>') },
       ...screens.filter(screen => !['types', 'tags'].includes(screen.id)).map(screen => ({ label: screen.label, checked: view === screen.id, disabled: (screen.id !== 'overview' && !active) || busy, action: () => switchScreen(screen.id) })),
-      { label: '左の画面ナビゲーション', checked: navigationVisible, action: () => setNavigationVisible(value => !value) },
+      { label: 'アクティビティバー', checked: navigationVisible, action: toggleActivityBar },
       { label: 'ダークモード', checked: theme === 'dark', action: () => setTheme(value => value === 'dark' ? 'light' : 'dark') },
     ] },
     { label: 'シナリオ', items: [
@@ -410,21 +439,43 @@ export default function Home() {
       { label: 'ノード・接続タイプを管理', disabled: !active || busy, action: () => switchScreen('types') },
       { label: 'タグを管理', disabled: !active || busy, action: () => switchScreen('tags') },
     ] },
-    { label: 'ヘルプ', items: [{ label: '操作と保存について', action: () => helpDialog.current?.showModal() }] },
+    { label: 'ヘルプ', items: [
+      { label: '操作と保存について', action: () => helpDialog.current?.showModal() },
+      // A new tab keeps the editor (and any save still pending) open.
+      { label: 'プライバシーポリシー', action: () => { window.open(`${process.env.NEXT_PUBLIC_BASE_PATH ?? ''}/privacy/`, '_blank', 'noopener'); } },
+    ] },
   ];
-  return <div className={`app${view === 'graph' ? ' graph-mode' : ''}${focus ? ' focus' : ''}${active ? ' has-project' : ''}${active && view !== 'overview' ? ' workspace-mode' : ''}${navExpanded ? ' is-nav-expanded' : ''}${navigationVisible ? '' : ' navigation-hidden'}`} aria-busy={busy} inert={busy}>
+  // The commands of the screen on display first (they are the most relevant when names tie), then every enabled menu item.
+  // Built only while quick open is shown.
+  const paletteCommands: PaletteCommand[] = searchOpen ? [
+    ...screenCommands(),
+    ...menuGroups.flatMap(group => group.items.filter(item => !item.disabled && item.label !== 'コマンドパレット…').map(item => {
+      // Screen items in 表示 work like radio buttons, so only the current one is marked; other checked items are toggles.
+      const screenItem = group.label === '表示' && screens.some(screen => screen.label === item.label);
+      const state = item.checked === undefined ? undefined : screenItem ? (item.checked ? '表示中' : undefined) : item.checked ? 'オン' : 'オフ';
+      return { id: `menu:${group.label}:${item.label}`, category: group.label, label: item.label, shortcut: item.shortcut, state, run: item.action };
+    })),
+  ] : [];
+  return <div className={`app${view === 'graph' ? ' graph-mode' : ''}${focus ? ' focus' : ''}${active ? ' has-project' : ''}${active && view !== 'overview' ? ' workspace-mode' : ''}`} aria-busy={busy} inert={busy}>
     <input ref={menuImport} type="file" accept="application/json,.json" hidden aria-label="JSONバックアップを選択" onChange={event => { const file = event.target.files?.[0]; if (file) void run(() => importFile(file)); event.target.value = ''; }}/>
     <dialog ref={helpDialog} className="application-help" aria-labelledby="application-help-title">
       <h2 id="application-help-title">操作と保存について</h2>
-      <p>上部メニューから保存・検索・画面切り替えを選べます。「表示」から左の画面ナビゲーションを再表示できます。ノードや資料の一覧は各作業画面で利用できます。</p>
-      <p>メニューは矢印キーで移動、Enterで実行、Escで閉じます。本文のUndo・Redoは本文ツールバー、グラフのUndo・Redoはグラフツールバーから操作できます。</p>
+      <p>左端のアクティビティバーで概要・グラフ・執筆・設定資料などの画面を切り替えます。「表示」メニューから表示・非表示を切り替えられます。上部中央の検索欄（Ctrl/⌘+K）でプロジェクト内を横断検索できます。</p>
+      <p>Ctrl/⌘+Shift+P（またはF1）でコマンドパレットを開くと、メニューの項目や開いている画面の操作（グラフのノード追加・自動整列・全体表示など）を名前で探して実行できます。検索欄で「&gt;」を入力しても切り替わります。ひらがなで入力してもカタカナの名前が見つかります。FirefoxではCtrl/⌘+Shift+Pがプライベートウィンドウを開くため、F1を使ってください。</p>
+      <p>メニューは矢印キーで移動、Enterで実行、Escで閉じます。本文のUndo・Redoは本文ツールバー、グラフのUndo・Redoはグラフツールバーまたは Ctrl/⌘+Z で操作できます。</p>
+      <p>グラフでは、ノードをドラッグすると移動、空白をドラッグすると画面移動、Shift＋ドラッグで範囲選択、ホイールでズームします。空白のダブルクリックでノードを追加します。カード・接続線・空白を右クリック（またはShift＋F10）すると、その場で使える操作のメニューが開きます。ノード一覧の行も右クリックでき、F2で名前を変更できます。</p>
+      <p>下端のステータスバーに保存状態・最終保存時刻・JSON退避の状況が表示されます。</p>
       <p>作品はこのブラウザに自動保存されます。「今すぐ端末に保存」は保存待ちの変更を保存します。別の端末へ移す場合やバックアップには「JSONバックアップを保存」を利用してください。JSONからの復元は別プロジェクトとして読み込みます。</p>
       <form method="dialog"><button autoFocus>閉じる</button></form>
     </dialog>
-    <header className="topbar"><a className="brand" href="/" aria-label="Scenario Editor ホーム">◈ <span>SCENARIO <b>EDITOR</b></span></a><div className="topbar-context"><strong>{active?.project.title || 'Scenario Editor'}</strong><span>{active ? ` / ${screenLabels[view]}` : ' / シナリオ執筆環境'}</span></div><button type="button" className="search-launch" disabled={!active} aria-keyshortcuts="Control+K Meta+K" onClick={() => setSearchOpen(true)}>検索 <kbd>Ctrl K</kbd></button><div className="appearance-controls">{view === 'overview' && <button className="focus-toggle" onClick={() => setFocus(!focus)}>{focus ? '通常表示' : '集中表示'}</button>}<details className="appearance-settings"><summary>外観</summary><div className="appearance-picker-list"><ColorPicker label="テーマカラー" value={themeColor} onChange={setThemeColor}/><ColorPicker label="背景色" value={backgroundColor} onChange={setBackgroundColor}/><label className="appearance-select">UIフォント<select value={uiFont} onChange={event => setUiFont(event.target.value as typeof uiFont)}><option value="mono">Consolas / Courier New</option><option value="sans">ゴシック体</option></select></label><label className="appearance-select">本文フォント<select value={bodyFont} onChange={event => setBodyFont(event.target.value as typeof bodyFont)}><option value="sans">ゴシック体</option><option value="serif">明朝体</option><option value="mono">Consolas / Courier New</option></select></label><label className="appearance-select">本文サイズ <output>{bodyFontSize}px</output><input type="range" min="14" max="24" step="1" value={bodyFontSize} onChange={event => setBodyFontSize(Number(event.target.value))}/></label><section className="contrast-check" aria-live="polite"><strong>テーマ色のコントラスト</strong><span>テーマ色／画面面 <b>{accentOnSurface.toFixed(1)}:1</b></span><span>白文字／テーマ色 <b>{whiteOnAccent.toFixed(1)}:1</b></span><p className={contrastNeedsAttention ? 'needs-attention' : 'contrast-ok'}>{contrastNeedsAttention ? '4.5:1を下回る組み合わせがあります。テーマ色または背景色を調整してください。' : '通常サイズの文字で読みやすさの目安を満たしています。'}</p></section></div></details><button className="theme-toggle" aria-label={theme === 'dark' ? 'ライトモードに切り替え' : 'ダークモードに切り替え'} aria-pressed={theme === 'dark'} onClick={() => setTheme(value => value === 'dark' ? 'light' : 'dark')}>{theme === 'dark' ? '☀ ライト' : '☾ ダーク'}</button></div></header>
-    <ApplicationMenu groups={menuGroups}/>
+    <header className="titlebar">
+      <a className="titlebar-brand" href={`${process.env.NEXT_PUBLIC_BASE_PATH ?? ''}/`} aria-label="Scenario Editor ホーム" title="Scenario Editor"><span aria-hidden="true">◈</span></a>
+      <ApplicationMenu groups={menuGroups}/>
+      <div className="titlebar-center"><button type="button" className="command-center" disabled={!active} aria-label="プロジェクト内を検索" aria-keyshortcuts="Control+K Meta+K" title="プロジェクト内を検索 (Ctrl/⌘+K)。「>」を入力するとコマンドを実行 (Ctrl/⌘+Shift+P または F1)" onClick={() => openQuickOpen('')}><span className="command-center__icon" aria-hidden="true">⌕</span><span className="command-center__title"><span className="command-center__label">{active ? active.project.title || '無題のシナリオ' : 'Scenario Editor'}</span>{active && <span className="command-center__screen">{screenLabels[view]}</span>}</span><kbd>Ctrl K</kbd></button></div>
+      <div className="appearance-controls">{view === 'overview' && <button className="focus-toggle" onClick={() => setFocus(!focus)}>{focus ? '通常表示' : '集中表示'}</button>}<details className="appearance-settings"><summary>外観</summary><div className="appearance-picker-list"><ColorPicker label="テーマカラー" value={themeColor} onChange={setThemeColor}/><ColorPicker label="背景色" value={backgroundColor} onChange={setBackgroundColor}/><label className="appearance-select">UIフォント<select value={uiFont} onChange={event => setUiFont(event.target.value as typeof uiFont)}><option value="mono">Consolas / Courier New</option><option value="sans">ゴシック体</option></select></label><label className="appearance-select">本文フォント<select value={bodyFont} onChange={event => setBodyFont(event.target.value as typeof bodyFont)}><option value="sans">ゴシック体</option><option value="serif">明朝体</option><option value="mono">Consolas / Courier New</option></select></label><label className="appearance-select">本文サイズ <output>{bodyFontSize}px</output><input type="range" min="14" max="24" step="1" value={bodyFontSize} onChange={event => setBodyFontSize(Number(event.target.value))}/></label><section className="contrast-check" aria-live="polite"><strong>テーマ色のコントラスト</strong><span>テーマ色／画面面 <b>{accentOnSurface.toFixed(1)}:1</b></span><span>白文字／テーマ色 <b>{whiteOnAccent.toFixed(1)}:1</b></span><p className={contrastNeedsAttention ? 'needs-attention' : 'contrast-ok'}>{contrastNeedsAttention ? '4.5:1を下回る組み合わせがあります。テーマ色または背景色を調整してください。' : '通常サイズの文字で読みやすさの目安を満たしています。'}</p></section></div></details><button className="theme-toggle" aria-label={theme === 'dark' ? 'ライトモードに切り替え' : 'ダークモードに切り替え'} aria-pressed={theme === 'dark'} onClick={() => setTheme(value => value === 'dark' ? 'light' : 'dark')}><span aria-hidden="true">{theme === 'dark' ? '☀' : '☾'}</span><span className="theme-toggle__label">{theme === 'dark' ? 'ライト' : 'ダーク'}</span></button></div>
+    </header>
     {aiPanelOpen && active && <AIAssistantPanel snapshot={active} selectedNodeId={openedNode} selection={aiSelection} credential={driveCredential} canApplySelection={view === 'writing' && !!aiSelection && aiSelection.documentId === active.nodes.find(node => node.id === openedNode)?.documentId} onClose={() => setAiPanelOpen(false)}/>}
-    {active && <nav className={`activity-bar${navExpanded ? ' is-expanded' : ''}`} aria-label="作業画面"><button className="activity-bar__toggle" type="button" aria-label={navExpanded ? 'ナビゲーションを折りたたむ' : 'ナビゲーションを展開'} aria-expanded={navExpanded} title={navExpanded ? 'ナビゲーションを折りたたむ' : 'ナビゲーションを展開'} onClick={() => { const next = !navExpanded; setNavExpanded(next); try { localStorage.setItem('scenario-editor-nav-expanded', String(next)); } catch { /* Keep the current-session setting when browser storage is unavailable. */ } }}><span aria-hidden="true">{navExpanded ? '‹' : '›'}</span><small>{navExpanded ? 'ナビを閉じる' : 'ナビを開く'}</small></button><div className="activity-bar__divider"/><p className="activity-bar__heading">{navExpanded ? 'WORKSPACE' : ' '}</p>{screens.map(screen => <button className="activity-bar__item" key={screen.id} type="button" title={screen.label} aria-label={screen.label} aria-current={view === screen.id ? 'page' : undefined} onClick={() => switchScreen(screen.id)}><span aria-hidden="true">{screen.icon}</span><small>{screen.label}</small></button>)}</nav>}
+    {active && navigationVisible && <nav className={`activity-bar${navExpanded ? ' is-expanded' : ''}`} aria-label="作業画面">{screens.map(screen => <button className="activity-bar__item" key={screen.id} type="button" title={screen.label} aria-label={screen.label} aria-current={view === screen.id ? 'page' : undefined} onClick={() => switchScreen(screen.id)}><span aria-hidden="true">{screen.icon}</span><small>{screen.label}</small></button>)}<button className="activity-bar__toggle" type="button" aria-label={navExpanded ? '名前を隠す' : '名前を表示'} aria-expanded={navExpanded} title={navExpanded ? '名前を隠す' : '名前を表示'} onClick={() => { const next = !navExpanded; setNavExpanded(next); try { localStorage.setItem('scenario-editor-nav-expanded', String(next)); } catch { /* Keep the current-session setting when browser storage is unavailable. */ } }}><span aria-hidden="true">{navExpanded ? '«' : '»'}</span><small>{navExpanded ? '名前を隠す' : '名前を表示'}</small></button></nav>}
     <div className="workspace" hidden={view !== 'overview'} style={view !== 'overview' ? { display: 'none' } : undefined}>
       <aside className="sidebar"><div className="eyebrow">YOUR WORKSPACE</div><h2>シナリオ</h2><button className="primary wide" disabled={!ready || busy} onClick={() => void run(async () => { await settle(); const row = await repo.current!.save(createProject(), 0); await refresh(); select(row); })}>＋ 新規プロジェクト</button>
         <nav aria-label="プロジェクト一覧">{projects.map(row => <button className={row.id === active?.project.id ? 'project selected' : 'project'} key={row.id} disabled={busy} onClick={() => void run(async () => { await settle(); const latest = await repo.current!.load(row.id); if (latest) select(latest); await refresh(); })}><span>▤</span><span>{row.id === active?.project.id ? active.project.title || '無題' : row.snapshot.project.title || '無題'}<small>{new Date(row.savedAt).toLocaleDateString('ja-JP')}</small></span></button>)}</nav>
@@ -445,16 +496,27 @@ export default function Home() {
       </aside>
     </div>
     {active && view !== 'overview' && <div className="workspace-surface">
-      <div className="graph-savebar"><span className={status === 'error' ? 'save-error' : ''} role="status">{labels[status]}</span><span>{online ? 'オンライン' : 'オフライン'}</span><span className="last-saved-inline" title={lastSavedAt ? new Date(lastSavedAt).toLocaleString('ja-JP') : undefined}>最終保存 {lastSavedAt ? new Date(lastSavedAt).toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit' }) : '—'}</span><span className="backup-inline">{lastBackupAt ? `JSON退避 ${new Date(lastBackupAt).toLocaleDateString('ja-JP')}` : 'JSON未退避'}</span><button onClick={download}>JSONバックアップ</button></div>
       {projectTabsReady && <EditorTabs tabs={editorTabs.tabs} activeKey={editorTabs.activeKey} titleFor={tab => tab.kind === 'node' ? active.nodes.find(node => node.id === tab.id)?.title || '無題のノード' : active.entities.find(entity => entity.id === tab.id)?.name || '無名の資料'} canBack={backHistory.length > 0} canForward={forwardHistory.length > 0} onBack={goBack} onForward={goForward} onActivate={tab => navigateEditorTarget(tab)} onClose={closeEditorTarget} onTogglePin={tab => setEditorTabs(current => pinEditorTab(current, editorTargetKey(tab)))}/> }
       {error && <div className="error" role="alert">{error}<button onClick={() => void saver.current?.flush()}>保存を再試行</button><button onClick={download}>未保存JSONを退避</button></div>}
       {view === 'graph' && <GraphEditor key={`${active.project.id}-${editorSession}`} snapshot={active} disabled={busy} initialSelectedNodeId={graphFocusNodeId} onOpenOutline={(itemId, nodeId) => { setFocusOutlineItemId(itemId); setOutlineTargetNodeId(nodeId); setView('outline'); }} onWriteNode={id => navigateEditorTarget({ kind: 'node', id })} onOpenEntity={id => navigateEditorTarget({ kind: 'entity', id })} onChange={data => { current.current = data; setActive(data); saver.current!.enqueue(data); }}/>}
       {view !== 'graph' && <div className="phase-three-panel">{PhaseThreeContent()}</div>}
       {active && <EntityHoverCard snapshot={active} onOpen={id => navigateEditorTarget({ kind: 'entity', id })}/>}
     </div>}
-    <footer className="bottom"><span>TRPG SCENARIO EDITOR</span><span><a href={`${process.env.NEXT_PUBLIC_BASE_PATH ?? ''}/privacy/`}>プライバシー</a>　·　あなたの物語は、あなたの手元に。</span></footer>
+    <footer className={`statusbar${status === 'error' ? ' has-error' : ''}`} aria-label="ステータスバー">
+      <div className="statusbar-group">
+        <span className={`statusbar-item save-state is-${status}`} role="status"><span aria-hidden="true">{status === 'saved' ? '✓' : status === 'error' ? '⚠' : '●'}</span>{labels[status]}</span>
+        {status === 'error' && <button type="button" className="statusbar-item" onClick={() => void saver.current?.flush()}>保存を再試行</button>}
+        <span className="statusbar-item">{online ? 'オンライン' : 'オフライン'}</span>
+        {active && <span className="statusbar-item statusbar-optional" title={lastSavedAt ? new Date(lastSavedAt).toLocaleString('ja-JP') : undefined}>最終保存 {lastSavedAt ? new Date(lastSavedAt).toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit' }) : '—'}</span>}
+      </div>
+      <div className="statusbar-group">
+        {active && <span className="statusbar-item statusbar-optional">ノード {active.nodes.length} · 接続 {active.edges.length} · 資料 {active.entities.length}</span>}
+        {active && <button type="button" className="statusbar-item" title="JSONバックアップを保存" onClick={download}><span aria-hidden="true">↓</span>{lastBackupAt ? `JSON退避 ${new Date(lastBackupAt).toLocaleDateString('ja-JP')}` : 'JSON未退避'}</button>}
+        <a className="statusbar-item statusbar-optional" href={`${process.env.NEXT_PUBLIC_BASE_PATH ?? ''}/privacy/`} target="_blank" rel="noopener noreferrer">プライバシー</a>
+      </div>
+    </footer>
     <nav className="mobile-primary-nav" aria-label="メイン画面">{screens.map(screen => <button key={screen.id} disabled={screen.id !== 'overview' && !active} aria-current={view === screen.id ? 'page' : undefined} aria-label={screen.label} title={screen.label} onClick={() => switchScreen(screen.id)}><span aria-hidden="true">{screen.icon}</span><small>{screen.label}</small></button>)}</nav>
-    {searchOpen && active && <CommandSearch snapshot={active} onClose={() => setSearchOpen(false)} onOpen={result => { setSearchOpen(false); navigateEditorTarget({ kind: result.kind, id: result.id }); }}/>}
+    {searchOpen && <CommandSearch key={quickOpen.session} snapshot={active} initialQuery={quickOpen.query} commands={paletteCommands} onClose={() => setSearchOpen(false)} onOpen={result => { setSearchOpen(false); navigateEditorTarget({ kind: result.kind, id: result.id }); }} onRunCommand={command => { setSearchOpen(false); command.run(); }}/>}
   </div>;
 }
 

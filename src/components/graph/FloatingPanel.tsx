@@ -8,7 +8,7 @@ export default function FloatingPanel({ title, position, onPositionChange, onClo
   position: PanelPosition;
   onPositionChange: (position: PanelPosition) => void;
   onClose: () => void;
-  onActivate: () => void;
+  onActivate?: () => void;
   zIndex: number;
   className?: string;
   children: ReactNode;
@@ -19,7 +19,7 @@ export default function FloatingPanel({ title, position, onPositionChange, onClo
 
   function startDrag(event: ReactPointerEvent<HTMLElement>) {
     if (event.button !== 0 || (event.target as HTMLElement).closest('button,input,select,textarea,[contenteditable="true"]')) return;
-    event.preventDefault(); onActivate();
+    event.preventDefault(); onActivate?.();
     const startX = event.clientX, startY = event.clientY;
     const initial = position;
     const move = (pointer: PointerEvent) => {

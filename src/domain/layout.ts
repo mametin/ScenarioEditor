@@ -14,58 +14,106 @@ function documentText(items: Snapshot['documents'][number]['content'], snapshot:
   }).join(' ');
 }
 
-function layersFor(ids: string[], links: Array<[string, string]>): Map<string, number> {
-  const order = new Map(ids.map((id, index) => [id, index]));
-  const adjacency = new Map(ids.map(id => [id, new Set<string>()]));
-  for (const [source, target] of links) if (source !== target) adjacency.get(source)?.add(target);
-
-  let sequence = 0;
-  const index = new Map<string, number>();
-  const low = new Map<string, number>();
-  const stack: string[] = [];
-  const onStack = new Set<string>();
-  const components: string[][] = [];
-  function visit(id: string) {
-    index.set(id, sequence); low.set(id, sequence); sequence++;
-    stack.push(id); onStack.add(id);
-    for (const target of adjacency.get(id) ?? []) {
-      if (!index.has(target)) { visit(target); low.set(id, Math.min(low.get(id)!, low.get(target)!)); }
-      else if (onStack.has(target)) low.set(id, Math.min(low.get(id)!, index.get(target)!));
-    }
-    if (low.get(id) !== index.get(id)) return;
-    const component: string[] = [];
+/**
+ * Puts each node in a left-to-right layer, one after the furthest node that leads to it.
+ *
+ * Links that go back to an earlier scene would make that impossible, so they are found first, by following the links
+ * depth first: a link to a node still being followed closes a loop and is left out. A loop such as a hub the players keep
+ * coming back to then spreads out left to right like the rest of the scenario instead of piling up in one column, and its
+ * links back are drawn around the cards. The search starts from the scenes nothing leads to, where a scenario starts, and
+ * then from the rest, each time from the card furthest left as the user has laid them out, so arranging twice gives the
+ * same result.
+ */
+function layersFor(ids: string[], links: Array<[string, string]>, leftOf: ReadonlyMap<string, number>): Map<string, number> {
+  const outgoing = new Map(ids.map(id => [id, [] as string[]]));
+  const reached = new Set<string>();
+  for (const [source, target] of links) if (source !== target) { outgoing.get(source)?.push(target); reached.add(target); }
+  const roots = [...ids].sort((a, b) => Number(reached.has(a)) - Number(reached.has(b)) || (leftOf.get(a) ?? 0) - (leftOf.get(b) ?? 0));
+  const forward = new Map(ids.map(id => [id, [] as string[]]));
+  const state = new Map<string, 'open' | 'done'>();
+  // Followed with an explicit stack, so a long chain of scenes cannot overflow the call stack.
+  for (const root of roots) {
+    if (state.has(root)) continue;
+    state.set(root, 'open');
+    const stack: Array<{ id: string; next: number }> = [{ id: root, next: 0 }];
     while (stack.length) {
-      const member = stack.pop()!; onStack.delete(member); component.push(member);
-      if (member === id) break;
-    }
-    components.push(component);
-  }
-  ids.forEach(id => { if (!index.has(id)) visit(id); });
-
-  const componentOf = new Map<string, number>();
-  components.forEach((component, componentId) => component.forEach(id => componentOf.set(id, componentId)));
-  const outgoing = components.map(() => new Set<number>());
-  const indegree = components.map(() => 0);
-  for (const [source, target] of links) {
-    const from = componentOf.get(source); const to = componentOf.get(target);
-    if (from === undefined || to === undefined || from === to || outgoing[from].has(to)) continue;
-    outgoing[from].add(to); indegree[to]++;
-  }
-  const componentOrder = components.map(component => Math.min(...component.map(id => order.get(id) ?? 0)));
-  const rank = components.map(() => 0);
-  const ready = components.map((_, id) => id).filter(id => indegree[id] === 0).sort((a, b) => componentOrder[a] - componentOrder[b]);
-  while (ready.length) {
-    const from = ready.shift()!;
-    for (const to of outgoing[from]) {
-      rank[to] = Math.max(rank[to], rank[from] + 1);
-      indegree[to]--;
-      if (indegree[to] === 0) { ready.push(to); ready.sort((a, b) => componentOrder[a] - componentOrder[b]); }
+      const top = stack[stack.length - 1];
+      const targets = outgoing.get(top.id)!;
+      if (top.next >= targets.length) { state.set(top.id, 'done'); stack.pop(); continue; }
+      const target = targets[top.next++];
+      const seen = state.get(target);
+      if (seen === 'open') continue;
+      forward.get(top.id)!.push(target);
+      if (!seen) { state.set(target, 'open'); stack.push({ id: target, next: 0 }); }
     }
   }
-  const result = new Map<string, number>();
-  components.forEach((component, componentId) => component.forEach(id => result.set(id, rank[componentId])));
-  return result;
+  const indegree = new Map(ids.map(id => [id, 0]));
+  for (const targets of forward.values()) for (const target of targets) indegree.set(target, indegree.get(target)! + 1);
+  const rank = new Map(ids.map(id => [id, 0]));
+  const ready = ids.filter(id => indegree.get(id) === 0);
+  for (let index = 0; index < ready.length; index++) {
+    const id = ready[index];
+    for (const target of forward.get(id)!) {
+      rank.set(target, Math.max(rank.get(target)!, rank.get(id)! + 1));
+      indegree.set(target, indegree.get(target)! - 1);
+      if (indegree.get(target) === 0) ready.push(target);
+    }
+  }
+  return rank;
 }
+
+/**
+ * How many pairs of links to the right cross, taking each as a straight line between the rows of its two cards. Links back
+ * are left out, since they are drawn around the cards.
+ */
+export function crossingCount(rowOf: ReadonlyMap<string, number>, links: ReadonlyArray<[string, string]>, rank: ReadonlyMap<string, number>): number {
+  const lines = links.filter(([source, target]) => rank.get(source)! < rank.get(target)!)
+    .map(([source, target]) => ({ from: rank.get(source)!, to: rank.get(target)!, start: rowOf.get(source)!, end: rowOf.get(target)! }));
+  const rowAt = (line: typeof lines[number], column: number) => line.start + (line.end - line.start) * (column - line.from) / (line.to - line.from);
+  let count = 0;
+  lines.forEach((a, index) => lines.slice(index + 1).forEach(b => {
+    const from = Math.max(a.from, b.from); const to = Math.min(a.to, b.to);
+    if (from < to && (rowAt(a, from) - rowAt(b, from)) * (rowAt(a, to) - rowAt(b, to)) < 0) count++;
+  }));
+  return count;
+}
+
+/**
+ * Reorders the cards within each column so the links between columns cross less: each card moves towards the average row
+ * of the cards it is linked with in the columns already ordered, sweeping left to right and back a few times (the usual
+ * barycentre method). A card linked to nothing on that side is sorted by the row it is in. The sweeps can make things
+ * worse, so the order with the fewest crossings seen, starting with the order the cards were made in, is the one kept.
+ */
+export function orderToReduceCrossings<Card extends { id: string }>(columns: Card[][], firstRow: readonly number[], links: ReadonlyArray<[string, string]>, rank: ReadonlyMap<string, number>) {
+  const linked = new Map<string, string[]>();
+  for (const [source, target] of links) {
+    linked.set(source, [...(linked.get(source) ?? []), target]);
+    linked.set(target, [...(linked.get(target) ?? []), source]);
+  }
+  const rowOf = new Map<string, number>();
+  const place = (column: number) => columns[column].forEach((node, index) => rowOf.set(node.id, firstRow[column] + index));
+  columns.forEach((_, column) => place(column));
+  let best = columns.map(column => [...column]); let fewest = crossingCount(rowOf, links, rank);
+  for (let pass = 0; pass < 4 && fewest > 0; pass++) {
+    const rightward = pass % 2 === 0;
+    for (let step = 1; step < columns.length; step++) {
+      const column = rightward ? step : columns.length - 1 - step;
+      const keyed = columns[column].map((node, index) => {
+        const rowsLinked = (linked.get(node.id) ?? []).filter(other => rightward ? rank.get(other)! < column : rank.get(other)! > column).map(other => rowOf.get(other)!);
+        return { node, key: rowsLinked.length ? rowsLinked.reduce((sum, row) => sum + row, 0) / rowsLinked.length : firstRow[column] + index };
+      });
+      keyed.sort((a, b) => a.key - b.key);
+      columns[column] = keyed.map(item => item.node);
+      place(column);
+    }
+    const count = crossingCount(rowOf, links, rank);
+    if (count < fewest) { fewest = count; best = columns.map(column => [...column]); }
+  }
+  best.forEach((column, index) => { columns[index] = column; });
+}
+
+/** The most a single card or group adds to the height of a row in the auto-arrange grid. */
+const tallestRow = 256;
 
 /** Arrange siblings into left-to-right relationship layers while keeping group children relative to their parent. */
 export function autoArrangeGraph(snapshot: Snapshot): Snapshot {
@@ -147,23 +195,37 @@ export function autoArrangeGraph(snapshot: Snapshot): Snapshot {
       layouts.set(parentId, layout); return layout;
     }
 
-    const rank = layersFor(siblings.map(node => node.id), mapped);
+    const rank = layersFor(siblings.map(node => node.id), mapped, new Map(siblings.map(node => [node.id, node.position.x])));
     const maxRank = Math.max(0, ...rank.values());
     const columns = Array.from({ length: maxRank + 1 }, () => [] as ScenarioNode[]);
     siblings.forEach(node => columns[rank.get(node.id) ?? 0].push(node));
     const columnWidths = columns.map(column => Math.max(0, ...column.map(node => itemSizes.get(node.id)!.width)));
-    const columnHeights = columns.map(column => column.reduce((sum, node, index) => sum + itemSizes.get(node.id)!.height + (index ? gapY : 0), 0));
-    const tallest = Math.max(0, ...columnHeights);
-    let x = startX;
+    // Cards sit on a grid: rows line up across the columns, and a shorter column is centred by whole rows (a column one
+    // row short lines up with the top). The space between rows and columns then stays clear, which is where connections
+    // routed around the cards run. A tall group does not stretch its row in every column; it pushes the cards below it in
+    // its own column down instead.
+    const rows = Math.max(0, ...columns.map(column => column.length));
+    const firstRow = columns.map(column => Math.floor((rows - column.length) / 2));
+    orderToReduceCrossings(columns, firstRow, mapped, rank);
+    const rowHeights = Array.from({ length: rows }, () => 0);
+    columns.forEach((column, columnIndex) => column.forEach((node, index) => {
+      const row = firstRow[columnIndex] + index;
+      rowHeights[row] = Math.max(rowHeights[row], Math.min(itemSizes.get(node.id)!.height, tallestRow));
+    }));
+    const rowY: number[] = []; let nextY = startY;
+    rowHeights.forEach(height => { rowY.push(nextY); nextY += height + gapY; });
+    let x = startX; let bottom = nextY - gapY;
     columns.forEach((column, columnIndex) => {
-      let y = startY + (tallest - columnHeights[columnIndex]) / 2;
-      for (const node of column) {
+      let below = -Infinity;
+      column.forEach((node, index) => {
+        const y = Math.max(rowY[firstRow[columnIndex] + index], below + gapY);
         positions.set(node.id, { x, y });
-        y += itemSizes.get(node.id)!.height + gapY;
-      }
+        below = y + itemSizes.get(node.id)!.height;
+      });
+      bottom = Math.max(bottom, below);
       x += columnWidths[columnIndex] + gapX;
     });
-    const layout = { positions, width: x - gapX + 32, height: startY + tallest + 32 };
+    const layout = { positions, width: x - gapX + 32, height: bottom + 32 };
     layouts.set(parentId, layout); return layout;
   }
 
