@@ -1,5 +1,5 @@
 'use client';
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
 import { ReactFlow, Background, Controls, MiniMap, Handle, Position, BaseEdge, NodeResizeControl, applyNodeChanges, useInternalNode, type NodeProps, type EdgeProps, type NodeChange, type NodeSelectionChange, type EdgeSelectionChange, type ReactFlowInstance } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
@@ -57,6 +57,32 @@ const resizeHandles = [
   { position: 'bottom-left', direction: undefined }, { position: 'left', direction: 'horizontal' },
 ] as const;
 
+// React Flow passes these to every node and edge, which re-render when one changes identity: keep them constant.
+const panButtons = [0, 1, 2]; const multiSelectionKeys = ['Control', 'Meta']; const zoomKeys = ['Meta'];
+const initialFit = { padding: 0.2, maxZoom: 1 }; const controlsFit = { padding: 0.2, maxZoom: 1, duration: 300 };
+const miniMapColor = (node: CardNode) => node.data.color as string;
+/**
+ * Returns `stable(key, handler)`, which gives the same function for a key on every render, always calling the latest handler.
+ * React Flow memoizes each node and edge on its props, and handlers created inline on every render (for example during a
+ * node drag, which renders on each frame) made all 150 cards and their connections re-render with them.
+ */
+function useStableHandlers() {
+  const handlers = useRef(new Map<string, (...args: never[]) => unknown>());
+  const wrappers = useRef(new Map<string, (...args: never[]) => unknown>());
+  return useCallback(<T extends (...args: never[]) => unknown>(key: string, handler: T): T => {
+    handlers.current.set(key, handler);
+    let wrapper = wrappers.current.get(key);
+    if (!wrapper) { wrapper = (...args: never[]) => handlers.current.get(key)!(...args); wrappers.current.set(key, wrapper); }
+    return wrapper as T;
+  }, []);
+}
+/**
+ * Skips re-rendering its children while a node drag is in progress. A drag updates the node positions on every frame,
+ * and redrawing the node list and inspector (hundreds of rows and options) each time made dragging slow on large graphs.
+ * Nothing can be clicked in them during the drag, and the first render after the drop brings them up to date.
+ */
+const FreezeWhileDragging = memo(function FreezeWhileDragging({ children }: { frozen: boolean; children: ReactNode }) { return <>{children}</>; }, (previous, next) => previous.frozen && next.frozen);
+
 function ResizeHandle({ side, width, onResize }: { side: 'left' | 'right'; width: number; onResize: (width: number) => void }) {
   return <div className="pane-resizer" role="separator" aria-label={side === 'left' ? '一覧の幅' : '詳細の幅'} aria-orientation="vertical" aria-valuenow={width} aria-valuemin={200} aria-valuemax={440} tabIndex={0}
     onKeyDown={e => { if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { e.preventDefault(); onResize(Math.min(440, Math.max(200, width + (e.key === 'ArrowRight' ? 20 : -20) * (side === 'left' ? 1 : -1)))); } }}
@@ -65,6 +91,7 @@ function ResizeHandle({ side, width, onResize }: { side: 'left' | 'right'; width
 
 export default function GraphEditor({ snapshot, onChange, onWriteNode, onOpenEntity, onOpenOutline, initialSelectedNodeId, sessionKey, disabled = false }: { snapshot: Snapshot; sessionKey?: string; onChange: (snapshot: Snapshot) => void; disabled?: boolean; onWriteNode?: (id: string) => void; onOpenEntity?: (id: string) => void; onOpenOutline?: (itemId?: string, nodeId?: string) => void; initialSelectedNodeId?: string }) {
   const latest = useRef(snapshot); latest.current = snapshot;
+  const stable = useStableHandlers();
   const [session] = useState(() => graphSession(sessionKey ?? snapshot.project.id));
   const history = useRef(session.history);
   const { preferences: explorerPreferences, setPreferences: setExplorerPreferences } = useExplorerPreferences(snapshot.project.id, snapshot);
@@ -485,7 +512,7 @@ export default function GraphEditor({ snapshot, onChange, onWriteNode, onOpenEnt
     <nav className="graph-mobile-tabs" aria-label="グラフの画面">{[['list','ノード一覧'],['graph','グラフ'],['details','編集']].map(([id,label]) => <button key={id} aria-pressed={mobileTab === id} onClick={() => setMobileTab(id)}>{label}</button>)}</nav>
     {error && <div className="graph-error" role="alert">{error}</div>}
     <div className="graph-panes">
-      <ScenarioExplorer snapshot={snapshot} preferences={explorerPreferences} setPreferences={setExplorerPreferences} selectedIds={selected} onToggleNode={toggleNodeSelection} onOpenNode={openNodeFromList} onCreateNode={() => addNode()} onRenameNode={(id, title) => commit(d => updateNode(d, id, { title }))} onReorder={reorderExplorerNode} onBulkTag={(ids, tagId, action) => commit(d => changeNodesTag(d, new Set(ids), tagId, action))} onBulkMove={(ids, parentId) => commit(d => moveNodesToParent(d, parentId, new Set(ids)))} onCreateFolder={(name, parentId) => commit(d => Object.assign(d, createOrganizerFolder(d, name, parentId)))} onRenameFolder={(id, name) => commit(d => Object.assign(d, renameOrganizerFolder(d, id, name)))} onDeleteFolder={id => commit(d => Object.assign(d, deleteOrganizerFolder(d, id)))} onBulkFolderMove={(ids, folderId) => commit(d => Object.assign(d, moveNodesToOrganizerFolder(d, ids, folderId)))} disabled={disabled} className={`graph-list ${left ? '' : 'pane-collapsed'}`} title="ノード" selectionActions={selectionActions}>{explorerExtras}</ScenarioExplorer>
+      <FreezeWhileDragging frozen={dragging.current}><ScenarioExplorer snapshot={snapshot} preferences={explorerPreferences} setPreferences={setExplorerPreferences} selectedIds={selected} onToggleNode={toggleNodeSelection} onOpenNode={openNodeFromList} onCreateNode={() => addNode()} onRenameNode={(id, title) => commit(d => updateNode(d, id, { title }))} onReorder={reorderExplorerNode} onBulkTag={(ids, tagId, action) => commit(d => changeNodesTag(d, new Set(ids), tagId, action))} onBulkMove={(ids, parentId) => commit(d => moveNodesToParent(d, parentId, new Set(ids)))} onCreateFolder={(name, parentId) => commit(d => Object.assign(d, createOrganizerFolder(d, name, parentId)))} onRenameFolder={(id, name) => commit(d => Object.assign(d, renameOrganizerFolder(d, id, name)))} onDeleteFolder={id => commit(d => Object.assign(d, deleteOrganizerFolder(d, id)))} onBulkFolderMove={(ids, folderId) => commit(d => Object.assign(d, moveNodesToOrganizerFolder(d, ids, folderId)))} disabled={disabled} className={`graph-list ${left ? '' : 'pane-collapsed'}`} title="ノード" selectionActions={selectionActions}>{explorerExtras}</ScenarioExplorer></FreezeWhileDragging>
       <div className="graph-center">
         <div ref={canvasRef} className="flow-canvas" aria-label="シナリオグラフ" tabIndex={-1} onPointerDownCapture={event => { const target = event.target as HTMLElement; rightPress.current = event.button === 2 ? { x: event.clientX, y: event.clientY, target } : null; if (!target.closest('input,textarea,select,button,[contenteditable="true"]') && !canvasRef.current?.contains(document.activeElement)) canvasRef.current?.focus({ preventScroll: true }); }}
           onPointerUpCapture={event => {
@@ -500,15 +527,15 @@ export default function GraphEditor({ snapshot, onChange, onWriteNode, onOpenEnt
             // A long press on a touch screen or pen, or Ctrl+click on a Mac, asks for the menu without the right button.
             if (event.button === 0 && !rightPress.current) openContextMenu(event.target as Element, event.clientX, event.clientY);
           }} onDoubleClick={event => { if (!disabled && !locked && !connecting && (event.target as HTMLElement).classList.contains('react-flow__pane')) addNode({ x: event.clientX, y: event.clientY }); }}>
-          <ReactFlow<CardNode, ScenarioFlowEdge> nodes={nodes} edges={edges} nodeTypes={nodeTypes} edgeTypes={edgeTypes} onInit={instance => { flow.current = instance; }} fitView={!session.viewport} defaultViewport={session.viewport} onMove={(_, viewport) => { session.viewport = viewport; }} fitViewOptions={{ padding: 0.2, maxZoom: 1 }} minZoom={0.15} maxZoom={2} deleteKeyCode={null} selectionKeyCode="Shift" multiSelectionKeyCode={['Control','Meta']} panActivationKeyCode="Space" panOnDrag={[0, 1, 2]} selectionOnDrag={false} zoomOnDoubleClick={false} panOnScroll panOnScrollSpeed={1} zoomActivationKeyCode={['Meta']} nodesDraggable={!disabled && !spacePanning && !locked} nodesConnectable={!disabled && !locked} elementsSelectable={!locked} connectOnClick onPaneContextMenu={event => event.preventDefault()}
-            onNodesChange={incoming => { const changes = connecting ? incoming.filter(change => change.type !== 'select') : incoming; setNodes(old => { const next = applyNodeChanges(changes, old); nodesRef.current = next; return next; }); const selections = changes.filter((change): change is NodeSelectionChange => change.type === 'select'); if (selections.length) applyCanvasSelection(selections); if (changes.some(c => c.type === 'position' && c.position && c.dragging === undefined) && !dragging.current && !resizing.current) finishMove(changes); }}
-            onNodeDragStart={() => { dragging.current = true; }} onNodeDragStop={(_, moved, movedNodes) => finishMove((movedNodes.length ? movedNodes : [moved]).map(n => ({ type: 'position' as const, id: n.id, position: n.position })))}
-            onNodeClick={(event, n) => { if (connecting) selectNode(n.id); else { setEdgeId(undefined); if (!event.ctrlKey && !event.metaKey && !event.shiftKey && !selectedRef.current.has(n.id)) { selectedRef.current = new Set([n.id]); setSelected(selectedRef.current); } if (selectedRef.current.has(n.id)) setExplorerPreferences(current => ({ ...current, selectedNodeId: n.id })); } }}
-            onNodeDoubleClick={(event, n) => { if (connecting || (event.target as HTMLElement).closest('.react-flow__handle,.react-flow__resize-control')) return; setEdgeId(undefined); setSelected(new Set([n.id])); setExplorerPreferences(current => ({ ...current, selectedNodeId: n.id, selectedNodeIds: [] })); setEditorPanelOpen(true); }}
-            onEdgeClick={(_, e) => { setEdgeId(e.id); setSelected(new Set()); }}
-            onEdgesChange={changes => { const picked = changes.find((change): change is EdgeSelectionChange => change.type === 'select' && change.selected); if (picked && !connecting && selectedRef.current.size === 0) setEdgeId(picked.id); }}
-            onConnect={connection => { commit(d => { connect(d, connection.source, connection.target, kind); }); setConnecting(false); setSourceId(undefined); }}
-            onConnectEnd={(event, state) => {
+          <ReactFlow<CardNode, ScenarioFlowEdge> nodes={nodes} edges={edges} nodeTypes={nodeTypes} edgeTypes={edgeTypes} onInit={stable('onInit', instance => { flow.current = instance; })} fitView={!session.viewport} defaultViewport={session.viewport} onMove={stable('onMove', (_, viewport) => { session.viewport = viewport; })} fitViewOptions={initialFit} minZoom={0.15} maxZoom={2} deleteKeyCode={null} selectionKeyCode="Shift" multiSelectionKeyCode={multiSelectionKeys} panActivationKeyCode="Space" panOnDrag={panButtons} selectionOnDrag={false} zoomOnDoubleClick={false} panOnScroll panOnScrollSpeed={1} zoomActivationKeyCode={zoomKeys} nodesDraggable={!disabled && !spacePanning && !locked} nodesConnectable={!disabled && !locked} elementsSelectable={!locked} connectOnClick onPaneContextMenu={stable('onPaneContextMenu', event => event.preventDefault())}
+            onNodesChange={stable('onNodesChange', incoming => { const changes = connecting ? incoming.filter(change => change.type !== 'select') : incoming; setNodes(old => { const next = applyNodeChanges(changes, old); nodesRef.current = next; return next; }); const selections = changes.filter((change): change is NodeSelectionChange => change.type === 'select'); if (selections.length) applyCanvasSelection(selections); if (changes.some(c => c.type === 'position' && c.position && c.dragging === undefined) && !dragging.current && !resizing.current) finishMove(changes); })}
+            onNodeDragStart={stable('onNodeDragStart', () => { dragging.current = true; })} onNodeDragStop={stable('onNodeDragStop', (_, moved, movedNodes) => finishMove((movedNodes.length ? movedNodes : [moved]).map(n => ({ type: 'position' as const, id: n.id, position: n.position }))))}
+            onNodeClick={stable('onNodeClick', (event, n) => { if (connecting) selectNode(n.id); else { setEdgeId(undefined); if (!event.ctrlKey && !event.metaKey && !event.shiftKey && !selectedRef.current.has(n.id)) { selectedRef.current = new Set([n.id]); setSelected(selectedRef.current); } if (selectedRef.current.has(n.id)) setExplorerPreferences(current => ({ ...current, selectedNodeId: n.id })); } })}
+            onNodeDoubleClick={stable('onNodeDoubleClick', (event, n) => { if (connecting || (event.target as HTMLElement).closest('.react-flow__handle,.react-flow__resize-control')) return; setEdgeId(undefined); setSelected(new Set([n.id])); setExplorerPreferences(current => ({ ...current, selectedNodeId: n.id, selectedNodeIds: [] })); setEditorPanelOpen(true); })}
+            onEdgeClick={stable('onEdgeClick', (_, e) => { setEdgeId(e.id); setSelected(new Set()); })}
+            onEdgesChange={stable('onEdgesChange', changes => { const picked = changes.find((change): change is EdgeSelectionChange => change.type === 'select' && change.selected); if (picked && !connecting && selectedRef.current.size === 0) setEdgeId(picked.id); })}
+            onConnect={stable('onConnect', connection => { commit(d => { connect(d, connection.source, connection.target, kind); }); setConnecting(false); setSourceId(undefined); })}
+            onConnectEnd={stable('onConnectEnd', (event, state) => {
               // Dropping a connection anywhere on another card connects to it, so the small connection point does not have to be hit exactly.
               if (disabled || state.isValid || !state.fromNode) return;
               const point = 'changedTouches' in event ? event.changedTouches[0] : event;
@@ -517,16 +544,16 @@ export default function GraphEditor({ snapshot, onChange, onWriteNode, onOpenEnt
               const fromSource = state.fromHandle?.type !== 'target';
               commit(d => { connect(d, fromSource ? state.fromNode!.id : targetId, fromSource ? targetId : state.fromNode!.id, kind); });
               setConnecting(false); setSourceId(undefined);
-            }}
-            onPaneClick={() => { if (!connecting) { setSelected(new Set()); setEdgeId(undefined); } }}
+            })}
+            onPaneClick={stable('onPaneClick', () => { if (!connecting) { setSelected(new Set()); setEdgeId(undefined); } })}
             ariaLabelConfig={{ 'controls.zoomIn.ariaLabel': '拡大', 'controls.zoomOut.ariaLabel': '縮小', 'controls.fitView.ariaLabel': '全体を表示', 'controls.interactive.ariaLabel': 'ノードの固定を切り替え' }}>
-            <Background color="#c9d3c8" gap={22}/><Controls fitViewOptions={{ padding: 0.2, maxZoom: 1, duration: 300 }} onInteractiveChange={interactive => setLocked(!interactive)}/><MiniMap pannable zoomable nodeColor={n => n.data.color as string} ariaLabel="グラフ全体図"/>
+            <Background color="#c9d3c8" gap={22}/><Controls fitViewOptions={controlsFit} onInteractiveChange={stable('onInteractiveChange', (interactive: boolean) => setLocked(!interactive))}/><MiniMap pannable zoomable nodeColor={miniMapColor} ariaLabel="グラフ全体図"/>
           </ReactFlow>
           {snapshot.nodes.length === 0 && <div className="graph-empty"><span>◈</span><h2>物語を、つないでいく。</h2><p>最初のノードを作成しましょう。</p><button className="primary" onClick={() => addNode()}>＋ 最初のノード</button></div>}
         </div><div className={`canvas-caption${connecting ? ' is-connecting' : ''}`}><span className="canvas-caption__count">{snapshot.nodes.length} ノード · {snapshot.edges.length} 接続</span><span className="canvas-caption__status" role="status">{connecting ? sourceId ? '接続先のカードをクリックするか、接続点をドラッグしてください。Escで終了します。' : '接続元のカードをクリックするか、接続点をドラッグしてください。Escで終了します。' : ''}</span>{!connecting && <span className="canvas-hints"><span><kbd>ドラッグ</kbd>ノード移動</span><span><kbd>空白をドラッグ</kbd>画面移動</span><span><kbd>ダブルクリック</kbd>ノード追加・本文</span><span><kbd>右端の点</kbd>をドラッグで接続</span><span><kbd>Shift</kbd>＋ドラッグ 範囲選択</span><span><kbd>ホイール・2本指</kbd>画面移動</span><span><kbd>Ctrl/⌘</kbd>＋ホイール・ピンチ ズーム</span></span>}</div>
       </div>
       {right && <ResizeHandle side="right" width={rightWidth} onResize={setRightWidth}/>}
-      <aside className={`graph-inspector ${right ? '' : 'pane-collapsed'}`}><div className="eyebrow">INSPECTOR</div>
+      <FreezeWhileDragging frozen={dragging.current}><aside className={`graph-inspector ${right ? '' : 'pane-collapsed'}`}><div className="eyebrow">INSPECTOR</div>
         {edge ? <><h2>接続を編集</h2><label>接続元<select value={edge.sourceId} disabled={disabled} onChange={e => patchEdge({ sourceId: e.target.value })}>{snapshot.nodes.map(n => <option key={n.id} value={n.id}>{n.title || '無題'}</option>)}</select></label><label>接続先<select value={edge.targetId} disabled={disabled} onChange={e => patchEdge({ targetId: e.target.value })}>{snapshot.nodes.map(n => <option key={n.id} value={n.id}>{n.title || '無題'}</option>)}</select></label><label>種類<select value={edge.kind} disabled={disabled} onChange={e => patchEdge({ kind: e.target.value })}>{snapshot.edgeTypes.map(type => <option key={type.id} value={type.id}>{type.name}</option>)}</select></label><label>ラベル<input value={edge.label} disabled={disabled} onChange={e => patchEdge({ label: e.target.value })}/></label><label>条件テキスト<textarea value={edge.condition} disabled={disabled} onChange={e => patchEdge({ condition: e.target.value })}/></label><p className="muted">条件の自動評価は行いません。</p><button className="danger wide" disabled={disabled} onClick={removeSelection}>接続を削除</button></> : node ? <><h2>ノードを編集</h2>{selected.size > 1 && <p className="inspector-note">{selected.size}件選択中 · 項目編集は先頭のノード</p>}<label>ノードタイトル<input value={node.title} disabled={disabled} onChange={e => commit(d => updateNode(d, node.id, { title: e.target.value }))}/></label>
           <div className="inspector-pair"><label>ノードタイプ<select value={node.typeId} disabled={disabled} onChange={e => commit(d => updateNode(d, node.id, { typeId: e.target.value }))}>{snapshot.nodeTypes.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}</select></label><label>制作状態<select value={node.productionStatus} disabled={disabled} onChange={e => commit(d => updateNode(d, node.id, { productionStatus: e.target.value as typeof node.productionStatus }))}><option value="draft">下書き</option><option value="review">要確認</option><option value="ready">完成</option></select></label></div>
           {/* The text is what is edited most, so its two ways in come right after the basics. */}
@@ -543,7 +570,7 @@ export default function GraphEditor({ snapshot, onChange, onWriteNode, onOpenEnt
             <button type="button" className="danger" disabled={disabled} title="選択中のノードと、その接続を削除します（確認あり、Undoで戻せます）" onClick={removeSelection}>{selected.size > 1 ? `${selected.size}件を削除` : 'ノードを削除'}</button>
           </div>
         </> : <div className="inspector-empty"><h2>物語の一片を選択</h2><p>ノードや接続を選ぶと、ここで編集できます。</p><p>Ctrl/⌘＋クリックやShift＋ドラッグで複数選択すると、一覧の下の選択バーからグループ化やタグの一括変更ができます。</p></div>}
-      </aside>
+      </aside></FreezeWhileDragging>
     </div>
     {menu && <ContextMenu x={menu.x} y={menu.y} label={menu.kind === 'node' ? 'ノードの操作' : menu.kind === 'edge' ? '接続の操作' : 'グラフの操作'} items={contextMenuItems()} onClose={closeContextMenu}/>}
     {editorPanelOpen && node && <FloatingPanel title={`本文：${node.title || '無題'}`} className="graph-text-panel" position={editorPanelPosition} onPositionChange={moveEditorPanel} onClose={() => setEditorPanelOpen(false)} zIndex={41}><RichTextEditor key={node.documentId} snapshot={snapshot} documentId={node.documentId} onChange={onChange} onOpenEntity={onOpenEntity} onOpenNode={openNodeFromList} disabled={disabled}/></FloatingPanel>}
