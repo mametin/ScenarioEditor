@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
 import { createProject } from '../domain/project';
 import { parseSnapshot, type Snapshot } from '../domain/schema';
-import { ProjectRepository, ScenarioDatabase, type Stored } from '../storage/database';
+import { ProjectRepository, ScenarioDatabase, type RevisionInfo, type Stored } from '../storage/database';
 import { Autosave, type SaveStatus } from '../storage/autosave';
 import ColorPicker from '../components/ColorPicker';
 import CommandSearch from '../components/CommandSearch';
@@ -25,6 +25,7 @@ const OutlineWorkspace = dynamic(() => import('../components/OutlineWorkspace'),
 const EntityHoverCard = dynamic(() => import('../components/entities/EntityHoverCard'), { ssr: false });
 const AIAssistantPanel = dynamic(() => import('../components/AIAssistantPanel'), { ssr: false });
 
+const HISTORY_PAGE_SIZE = 20;
 const labels = { saved: 'ローカル保存済み', pending: '未保存の変更あり', saving: '保存中…', error: '保存できませんでした' };
 const screens = [
   { id: 'overview', label: '概要', icon: '◫' }, { id: 'graph', label: 'グラフ', icon: '⠿' },
@@ -46,7 +47,8 @@ export default function Home() {
   const [busy, setBusy] = useState(false);
   const busyRef = useRef(false);
   useEffect(() => { busyRef.current = busy; }, [busy]);
-  const [history, setHistory] = useState<Stored[]>([]);
+  const [history, setHistory] = useState<RevisionInfo[]>([]);
+  const [historyTotal, setHistoryTotal] = useState(0);
   const [focus, setFocus] = useState(false);
   const [online, setOnline] = useState(true);
   const [view, setView] = useState<'overview' | 'graph' | 'writing' | 'entities' | 'types' | 'tags' | 'outline'>('overview');
@@ -257,6 +259,11 @@ export default function Home() {
   }, []);
   async function settle() { await saver.current?.flush(); if (saver.current?.dirty) throw new Error('未保存の変更があります。再試行またはJSON退避後に操作してください。'); }
   async function run(action: () => Promise<void>) { if (busy) return; setBusy(true); try { await action(); } catch (e) { report(e); } finally { setBusy(false); } }
+  async function showHistory(more = false) {
+    const id = active!.project.id; const before = more ? history.at(-1)?.revision : undefined;
+    const [page, total] = await Promise.all([repo.current!.revisions(id, { limit: HISTORY_PAGE_SIZE, before }), repo.current!.revisionCount(id)]);
+    setHistory(rows => more ? [...rows, ...page] : page); setHistoryTotal(total);
+  }
   async function refresh() { setProjects(await repo.current!.list()); }
   function edit(key: 'title' | 'description', value: string) {
     if (!current.current) return;
@@ -417,7 +424,7 @@ export default function Home() {
       { label: 'Driveに別ファイルとして保存…', disabled: !active || busy || !driveCredential, action: () => void run(() => saveToDrive(true)) },
       { label: 'JSONバックアップを保存', disabled: !active, action: download },
       { label: 'Markdown・PDFを書き出す…', disabled: !active || busy, action: () => switchScreen('outline') },
-      { label: '保存履歴を開く', disabled: !active || busy, action: () => void run(async () => { await settle(); setHistory(await repo.current!.revisions(active!.project.id)); setView('overview'); }) },
+      { label: '保存履歴を開く', disabled: !active || busy, action: () => void run(async () => { await settle(); await showHistory(); setView('overview'); }) },
     ] },
     { label: '編集', items: [
       { label: 'プロジェクト内を検索…', disabled: !active, shortcut: 'Ctrl / ⌘ K', action: () => openQuickOpen('') },
@@ -489,9 +496,9 @@ export default function Home() {
           <div className="stats">{[['ノード', active.nodes.length],['設定資料', active.entities.length],['アウトライン', active.outline.length]].map(([label,count]) => <div key={label}><strong>{count}</strong><span>{label}</span></div>)}</div>
         </>}
       </main>
-      <aside className="details"><div className="eyebrow">PROJECT STATUS</div><h2>保存とバックアップ</h2><div className={`status ${status}`}><i/>{labels[status]}</div><p className="muted">{online ? 'オンライン' : 'オフライン'} · 保存先はこの端末</p><p className="last-saved-time">最終保存: {lastSavedAt ? new Date(lastSavedAt).toLocaleString('ja-JP') : 'まだ保存されていません'}</p><button className="wide" disabled={!active} onClick={download}>↓ JSONバックアップ</button><button className="wide" disabled={!active || busy} onClick={() => void run(async () => { await settle(); setHistory(await repo.current!.revisions(active!.project.id)); })}>保存履歴を表示</button>
+      <aside className="details"><div className="eyebrow">PROJECT STATUS</div><h2>保存とバックアップ</h2><div className={`status ${status}`}><i/>{labels[status]}</div><p className="muted">{online ? 'オンライン' : 'オフライン'} · 保存先はこの端末</p><p className="last-saved-time">最終保存: {lastSavedAt ? new Date(lastSavedAt).toLocaleString('ja-JP') : 'まだ保存されていません'}</p><button className="wide" disabled={!active} onClick={download}>↓ JSONバックアップ</button><button className="wide" disabled={!active || busy} onClick={() => void run(async () => { await settle(); await showHistory(); })}>保存履歴を表示</button>
         <section className="storage-health" aria-label="データ保護状況"><h3>データ保護</h3><p className="backup-age">{lastBackupAt ? `最終ダウンロード: ${new Date(lastBackupAt).toLocaleString('ja-JP')}` : 'このプロジェクトのJSON退避履歴はありません'}</p>{storageEstimate && <>{storageEstimate.quota && <><label htmlFor="site-storage-meter">このサイトの保存領域（概算）</label><progress id="site-storage-meter" max="100" value={Math.min(100, storageEstimate.usage / storageEstimate.quota * 100)}/></>}<small>{formatBytes(storageEstimate.usage)} 使用{storageEstimate.quota ? ` / ${formatBytes(storageEstimate.quota)} 推定上限` : ''} · ブラウザの概算値</small></>}{(!lastBackupAt || Date.now() - new Date(lastBackupAt).getTime() > 30 * 24 * 60 * 60 * 1000) && <p className="backup-reminder">JSONファイルを端末へ退避しておくと、ブラウザのデータ消去後も復元できます。</p>}</section>
-        {history.length > 0 && <div className="history">{history.map(row => <div key={row.revision}><small>保存 #{row.revision}<br/>{new Date(row.savedAt).toLocaleString('ja-JP')}</small><button disabled={busy} onClick={() => { if (confirm('この履歴を復元しますか？現在の保存内容も履歴に残ります。')) void run(async () => { await settle(); const restored = await repo.current!.restore(active!.project.id, row.revision, saver.current!.revision); select(restored); await refresh(); }); }}>復元</button></div>)}</div>}
+        {history.length > 0 && <div className="history">{history.map(row => <div key={row.revision}><small>保存 #{row.revision}<br/>{new Date(row.savedAt).toLocaleString('ja-JP')}</small><button disabled={busy} onClick={() => { if (confirm('この履歴を復元しますか？現在の保存内容も履歴に残ります。')) void run(async () => { await settle(); const restored = await repo.current!.restore(active!.project.id, row.revision, saver.current!.revision); select(restored); await refresh(); }); }}>復元</button></div>)}{history.length < historyTotal && <button className="wide history-more" disabled={busy} onClick={() => void run(() => showHistory(true))}>さらに表示（残り{historyTotal - history.length}件）</button>}<small className="muted history-note">履歴は5分おきに1件、新しいものから60件まで残ります。</small></div>}
         <div className="roadmap"><div className="eyebrow">DEVELOPMENT NOTES</div><h3>執筆環境を、少しずつ。</h3><p>プロジェクト保存とノードグラフを利用できます。</p><ol><li className="done">ローカル保存基盤</li><li className="done">ノードグラフ</li><li>本文・設定資料</li><li>アウトライン・出力</li><li>GitHub連携</li><li>モバイル・PWA</li></ol></div>
       </aside>
     </div>
