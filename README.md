@@ -23,6 +23,23 @@ npm run build
 npm start
 ```
 
+### E2Eテスト
+
+主な画面操作（グラフのドラッグ・画面移動・範囲選択・ズーム・自動整列、コマンドパレット、右クリックメニューとF2での名前変更、執筆画面のスクロール）は`e2e/`のPlaywrightテストで確認します。静的書き出し（`out/`）をビルドして`http://127.0.0.1:4173/`で配信し、Chromiumで操作します。ページで例外やコンソールエラーが出たテストは失敗します。
+
+```sh
+npm run e2e:install   # 初回のみ。Chromiumと依存ライブラリを入れます
+npm run e2e
+```
+
+公開中のサイトなど別のURLに対して実行するときは`E2E_BASE_URL`を指定します（末尾の`/`が必要）。テストは毎回新しいブラウザ環境で動くため、既存の保存データには触れません。
+
+```sh
+E2E_BASE_URL=https://mametin.github.io/ScenarioEditor/ npm run e2e
+```
+
+プルリクエストと`main`へのpushでは`.github/workflows/ci.yml`が型チェック・単体テスト・E2Eテストを実行します。失敗時はPlaywrightのレポートとトレースを成果物として保存します。
+
 AIサーバーをローカル起動する場合は、先に[連携ガイド](docs/google-drive-and-ai.md)の環境設定を行い、`npm run ai:dev`を別ターミナルで実行します。
 
 ## GitHub Pages公開
