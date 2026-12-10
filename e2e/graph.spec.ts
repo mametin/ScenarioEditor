@@ -56,15 +56,28 @@ test.describe('グラフのモードなし操作', () => {
     await expect(page.locator('.react-flow__node.selected')).toHaveCount(0);
   });
 
-  test('ホイールでズームする', async ({ page }) => {
+  test('ホイール（2本指スクロール）で画面が動き、ズームはしない', async ({ page }) => {
     const before = await transform(page);
     const point = await emptyPoint(page);
     await page.mouse.move(point.x, point.y);
-    await page.mouse.wheel(0, -400);
+    await page.mouse.wheel(40, 120);
+    await expect.poll(async () => Math.round((await transform(page)).y)).toBe(Math.round(before.y - 120));
+    const after = await transform(page);
+    expect(after.x).toBeCloseTo(before.x - 40, 0);
+    expect(after.zoom).toBe(before.zoom);
+  });
+
+  test('Ctrl＋ホイール（ピンチ）でズームする', async ({ page }) => {
+    const before = await transform(page);
+    const point = await emptyPoint(page);
+    await page.mouse.move(point.x, point.y);
+    await page.keyboard.down('Control');
+    await page.mouse.wheel(0, -200);
     await expect.poll(async () => (await transform(page)).zoom).toBeGreaterThan(before.zoom);
     const zoomed = (await transform(page)).zoom;
-    await page.mouse.wheel(0, 800);
+    await page.mouse.wheel(0, 400);
     await expect.poll(async () => (await transform(page)).zoom).toBeLessThan(zoomed);
+    await page.keyboard.up('Control');
   });
 
   test('空白のダブルクリックでノードを追加する', async ({ page }) => {
