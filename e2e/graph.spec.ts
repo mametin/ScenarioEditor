@@ -1,5 +1,5 @@
 import { expect, test } from './fixtures';
-import { cards, center, drag, emptyPoint, graphWithNodes, transform } from './helpers';
+import { cards, center, drag, emptyPoint, graphWithNodes, openScreen, transform } from './helpers';
 
 test.describe('グラフのモードなし操作', () => {
   test.beforeEach(async ({ page }) => { await graphWithNodes(page, 3); });
@@ -88,5 +88,32 @@ test.describe('グラフのモードなし操作', () => {
     }, { message: 'cards still overlap after auto-arrange' }).toBe(false);
     await page.locator('.graph-toolbar').getByRole('button', { name: '↶ Undo' }).click();
     await expect.poll(() => cards(page).evaluateAll(els => els.map(el => (el as HTMLElement).style.transform))).toEqual(piled);
+  });
+});
+
+test.describe('画面を切り替えたときのグラフの状態', () => {
+  test('ほかの画面から戻っても、表示位置・拡大率とUndoの履歴が残る', async ({ page }) => {
+    await graphWithNodes(page, 3);
+    const card = cards(page).first();
+    const start = await center(card);
+    await drag(page, start, { x: start.x + 120, y: start.y + 60 });
+    const moved = await center(card);
+    const from = await emptyPoint(page);
+    await drag(page, from, { x: from.x - 90, y: from.y + 40 });
+    await page.locator('.react-flow__controls-zoomout').click();
+    await page.waitForTimeout(400);
+    const view = await transform(page);
+    await openScreen(page, '概要');
+    await expect(cards(page)).toHaveCount(0);
+    await openScreen(page, 'グラフ');
+    await expect(cards(page)).toHaveCount(3);
+    await page.waitForTimeout(300);
+    const back = await transform(page);
+    expect(back.zoom).toBeCloseTo(view.zoom, 3);
+    expect(back.x).toBeCloseTo(view.x, 0);
+    expect(back.y).toBeCloseTo(view.y, 0);
+    await expect(page.locator('.graph-toolbar').getByRole('button', { name: '↶ Undo' })).toBeEnabled();
+    await page.keyboard.press('Control+z');
+    await expect.poll(async () => Math.round((await center(card)).x)).not.toBe(Math.round(moved.x));
   });
 });

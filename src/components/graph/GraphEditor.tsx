@@ -5,7 +5,8 @@ import { ReactFlow, Background, Controls, MiniMap, Handle, Position, BaseEdge, N
 import '@xyflow/react/dist/style.css';
 import './graph.css';
 import { type ScenarioEdge, type Snapshot } from '../../domain/schema';
-import { addNodesToGroup, changeGraph, changeNodesTag, connect, createNode, deleteNodes, duplicateNode, filterNodes, GraphHistory, groupNodes, moveNodes, moveNodesToParent, reorderNode, resizeNode, ungroup, updateNode } from '../../domain/graph';
+import { graphSession } from './session';
+import { addNodesToGroup, changeGraph, changeNodesTag, connect, createNode, deleteNodes, duplicateNode, filterNodes, groupNodes, moveNodes, moveNodesToParent, reorderNode, resizeNode, ungroup, updateNode } from '../../domain/graph';
 import { autoArrangeGraph } from '../../domain/layout';
 import { findOpenPosition, type PlacementRect } from '../../domain/placement';
 import { createOrganizerFolder, deleteOrganizerFolder, moveNodesToOrganizerFolder, renameOrganizerFolder } from '../../domain/organization';
@@ -62,9 +63,10 @@ function ResizeHandle({ side, width, onResize }: { side: 'left' | 'right'; width
     onPointerDown={e => { const element = e.currentTarget; element.setPointerCapture(e.pointerId); const start = e.clientX; const initial = width; const move = (event: PointerEvent) => onResize(Math.min(440, Math.max(200, initial + (event.clientX - start) * (side === 'left' ? 1 : -1)))); const stop = () => { element.removeEventListener('pointermove', move); element.removeEventListener('pointerup', stop); element.removeEventListener('pointercancel', stop); }; element.addEventListener('pointermove', move); element.addEventListener('pointerup', stop); element.addEventListener('pointercancel', stop); }} />;
 }
 
-export default function GraphEditor({ snapshot, onChange, onWriteNode, onOpenEntity, onOpenOutline, initialSelectedNodeId, disabled = false }: { snapshot: Snapshot; onChange: (snapshot: Snapshot) => void; disabled?: boolean; onWriteNode?: (id: string) => void; onOpenEntity?: (id: string) => void; onOpenOutline?: (itemId?: string, nodeId?: string) => void; initialSelectedNodeId?: string }) {
+export default function GraphEditor({ snapshot, onChange, onWriteNode, onOpenEntity, onOpenOutline, initialSelectedNodeId, sessionKey, disabled = false }: { snapshot: Snapshot; sessionKey?: string; onChange: (snapshot: Snapshot) => void; disabled?: boolean; onWriteNode?: (id: string) => void; onOpenEntity?: (id: string) => void; onOpenOutline?: (itemId?: string, nodeId?: string) => void; initialSelectedNodeId?: string }) {
   const latest = useRef(snapshot); latest.current = snapshot;
-  const history = useRef(new GraphHistory());
+  const [session] = useState(() => graphSession(sessionKey ?? snapshot.project.id));
+  const history = useRef(session.history);
   const { preferences: explorerPreferences, setPreferences: setExplorerPreferences } = useExplorerPreferences(snapshot.project.id, snapshot);
   const [selected, setSelected] = useState<Set<string>>(() => new Set(explorerPreferences.selectedNodeIds.length ? explorerPreferences.selectedNodeIds : [initialSelectedNodeId ?? explorerPreferences.selectedNodeId ?? snapshot.nodes[0]?.id].filter((id): id is string => !!id)));
   const selectedRef = useRef(selected); selectedRef.current = selected;
@@ -96,7 +98,7 @@ export default function GraphEditor({ snapshot, onChange, onWriteNode, onOpenEnt
   // Whether focus last moved by pointer (click) rather than by Tab. Chromium reports :focus-visible during any keydown, so it cannot tell these apart.
   const focusByPointer = useRef(true);
   const keyboardRef = useRef<(event: KeyboardEvent) => void>(() => {});
-  const initialFocusApplied = useRef<string | undefined>(undefined);
+  const initialFocusApplied = useRef<string | undefined>(session.focusedNodeId);
   const dragging = useRef(false);
   const matches = useMemo(() => filterNodes(snapshot, explorerPreferences.query, explorerPreferences.typeId, explorerPreferences.tagIds, explorerPreferences.tagMode), [snapshot, explorerPreferences.query, explorerPreferences.typeId, explorerPreferences.tagIds, explorerPreferences.tagMode]);
   const [nodes, setNodes] = useState<CardNode[]>(() => toFlowNodes(snapshot, matches, selected, {}, undefined, undefined, !disabled && !connecting));
@@ -107,7 +109,7 @@ export default function GraphEditor({ snapshot, onChange, onWriteNode, onOpenEnt
   const edges = useMemo(() => toFlowEdges(snapshot, matches, kinds, edgeId, selected), [snapshot, matches, kinds, edgeId, selected]);
   useEffect(() => {
     if (!initialSelectedNodeId || initialFocusApplied.current === initialSelectedNodeId || !snapshot.nodes.some(item => item.id === initialSelectedNodeId)) return;
-    initialFocusApplied.current = initialSelectedNodeId;
+    initialFocusApplied.current = initialSelectedNodeId; session.focusedNodeId = initialSelectedNodeId;
     setEdgeId(undefined); setSelected(new Set([initialSelectedNodeId]));
     setExplorerPreferences(current => ({ ...current, selectedNodeId: initialSelectedNodeId, selectedNodeIds: [] }));
     const frame = window.requestAnimationFrame(() => flow.current?.fitView({ nodes: [{ id: initialSelectedNodeId }], duration: 450, padding: 0.38, maxZoom: 1 }));
@@ -498,7 +500,7 @@ export default function GraphEditor({ snapshot, onChange, onWriteNode, onOpenEnt
             // A long press on a touch screen or pen, or Ctrl+click on a Mac, asks for the menu without the right button.
             if (event.button === 0 && !rightPress.current) openContextMenu(event.target as Element, event.clientX, event.clientY);
           }} onDoubleClick={event => { if (!disabled && !locked && !connecting && (event.target as HTMLElement).classList.contains('react-flow__pane')) addNode({ x: event.clientX, y: event.clientY }); }}>
-          <ReactFlow<CardNode, ScenarioFlowEdge> nodes={nodes} edges={edges} nodeTypes={nodeTypes} edgeTypes={edgeTypes} onInit={instance => { flow.current = instance; }} fitView fitViewOptions={{ padding: 0.2, maxZoom: 1 }} minZoom={0.15} maxZoom={2} deleteKeyCode={null} selectionKeyCode="Shift" multiSelectionKeyCode={['Control','Meta']} panActivationKeyCode="Space" panOnDrag={[0, 1, 2]} selectionOnDrag={false} zoomOnDoubleClick={false} nodesDraggable={!disabled && !spacePanning && !locked} nodesConnectable={!disabled && !locked} elementsSelectable={!locked} connectOnClick onPaneContextMenu={event => event.preventDefault()}
+          <ReactFlow<CardNode, ScenarioFlowEdge> nodes={nodes} edges={edges} nodeTypes={nodeTypes} edgeTypes={edgeTypes} onInit={instance => { flow.current = instance; }} fitView={!session.viewport} defaultViewport={session.viewport} onMove={(_, viewport) => { session.viewport = viewport; }} fitViewOptions={{ padding: 0.2, maxZoom: 1 }} minZoom={0.15} maxZoom={2} deleteKeyCode={null} selectionKeyCode="Shift" multiSelectionKeyCode={['Control','Meta']} panActivationKeyCode="Space" panOnDrag={[0, 1, 2]} selectionOnDrag={false} zoomOnDoubleClick={false} nodesDraggable={!disabled && !spacePanning && !locked} nodesConnectable={!disabled && !locked} elementsSelectable={!locked} connectOnClick onPaneContextMenu={event => event.preventDefault()}
             onNodesChange={incoming => { const changes = connecting ? incoming.filter(change => change.type !== 'select') : incoming; setNodes(old => { const next = applyNodeChanges(changes, old); nodesRef.current = next; return next; }); const selections = changes.filter((change): change is NodeSelectionChange => change.type === 'select'); if (selections.length) applyCanvasSelection(selections); if (changes.some(c => c.type === 'position' && c.position && c.dragging === undefined) && !dragging.current && !resizing.current) finishMove(changes); }}
             onNodeDragStart={() => { dragging.current = true; }} onNodeDragStop={(_, moved, movedNodes) => finishMove((movedNodes.length ? movedNodes : [moved]).map(n => ({ type: 'position' as const, id: n.id, position: n.position })))}
             onNodeClick={(event, n) => { if (connecting) selectNode(n.id); else { setEdgeId(undefined); if (!event.ctrlKey && !event.metaKey && !event.shiftKey && !selectedRef.current.has(n.id)) { selectedRef.current = new Set([n.id]); setSelected(selectedRef.current); } if (selectedRef.current.has(n.id)) setExplorerPreferences(current => ({ ...current, selectedNodeId: n.id })); } }}
