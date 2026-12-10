@@ -21,7 +21,7 @@ export class ScenarioDatabase extends Dexie {
     this.version(2).stores({ projects: 'id, savedAt', history: '[id+revision], id, [id+revision+savedAt]' });
   }
 }
-export class ConflictError extends Error { constructor() { super('別のタブで更新されています。未保存JSONを退避し、再読み込みしてください。'); } }
+export class ConflictError extends Error { constructor(readonly latestRevision = 0) { super('別のタブでこのプロジェクトが更新されたため、保存できませんでした。このタブの内容で上書きするか、最新の内容を読み込んでください。'); } }
 export type SaveOptions = { /** Always keep the replaced state in the history, e.g. before restoring an old revision. */ keepHistory?: boolean };
 export class ProjectRepository {
   constructor(readonly db: ScenarioDatabase, readonly historyInterval = HISTORY_INTERVAL_MS, readonly historyLimit = HISTORY_LIMIT) {}
@@ -32,7 +32,7 @@ export class ProjectRepository {
     const snapshot = parseSnapshot(raw);
     return this.db.transaction('rw', this.db.projects, this.db.history, async () => {
       const old = await this.db.projects.get(snapshot.project.id);
-      if ((old?.revision ?? 0) !== expectedRevision) throw new ConflictError();
+      if ((old?.revision ?? 0) !== expectedRevision) throw new ConflictError(old?.revision ?? 0);
       const next = { id: snapshot.project.id, revision: expectedRevision + 1, savedAt: new Date().toISOString(), snapshot };
       if (old && (options.keepHistory || await this.historyDue(old))) {
         await this.db.history.put(old);

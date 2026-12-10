@@ -90,6 +90,9 @@ export default function Home() {
   const repo = useRef<ProjectRepository | undefined>(undefined);
   const saver = useRef<Autosave | undefined>(undefined);
   const lastSaveState = useRef<SaveStatus>('saved');
+  const tabId = useRef(typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : String(Math.random()));
+  const saveChannel = useRef<BroadcastChannel | undefined>(undefined);
+  const followOtherTabRef = useRef<(projectId: string, revision?: number) => Promise<void>>(async () => {});
   const current = useRef<Snapshot | undefined>(undefined);
   function report(e: unknown) { setError(e instanceof Error ? e.message : '処理に失敗しました'); }
   useEffect(() => {
@@ -245,17 +248,48 @@ export default function Home() {
     setEditorSession(value => value + 1);
     current.current = row.snapshot; setActive(row.snapshot); setHistory([]); setError(''); setStatus('saved'); setLastSavedAt(row.savedAt);
     lastSaveState.current = 'saved';
-    saver.current = new Autosave(repo.current!, row.revision, (state, message) => { setStatus(state); if (message) setError(message); else if (state === 'saved') { setError(''); if (lastSaveState.current === 'saving') setLastSavedAt(new Date().toISOString()); } lastSaveState.current = state; });
+    const autosave: Autosave = new Autosave(repo.current!, row.revision, (state, message) => {
+      setStatus(state); if (message) setError(message);
+      else if (state === 'saved') { setError(''); if (lastSaveState.current === 'saving') { setLastSavedAt(new Date().toISOString()); saveChannel.current?.postMessage({ tab: tabId.current, projectId: row.id, revision: autosave.revision }); } }
+      lastSaveState.current = state;
+    });
+    saver.current = autosave;
   }
+  /** Loads the newest save of the open project when another tab saved it and this tab has nothing unsaved. */
+  async function followOtherTab(projectId: string, revision?: number) {
+    const autosave = saver.current; if (!autosave || autosave.dirty || current.current?.project.id !== projectId) return;
+    if (revision !== undefined && revision <= autosave.revision) return;
+    const row = await repo.current!.load(projectId);
+    if (!row || row.revision <= autosave.revision || saver.current !== autosave || autosave.dirty) return;
+    select(row); await refresh();
+  }
+  followOtherTabRef.current = followOtherTab;
+  /** Resolves a save conflict in favour of the other tab: drops this tab's unsaved changes and loads the newest save. */
+  async function reloadLatest() {
+    if (!active || !confirm('このタブの未保存の変更を破棄して、別のタブで保存された最新の内容を読み込みますか？')) return;
+    saver.current?.discard();
+    const row = await repo.current!.load(active.project.id);
+    if (row) select(row);
+    await refresh();
+  }
+  const saveActions = (compact = false) => saver.current?.conflict
+    ? <><button type="button" className={compact ? 'statusbar-item' : undefined} title="別のタブで保存された内容は保存履歴に残ります" onClick={() => void run(() => saver.current!.overwrite())}>{compact ? 'このタブで上書き' : 'このタブの内容で上書き保存'}</button><button type="button" className={compact ? 'statusbar-item' : undefined} onClick={() => void run(reloadLatest)}>{compact ? '最新を読み込む' : '最新の内容を読み込む'}</button></>
+    : <button type="button" className={compact ? 'statusbar-item' : undefined} onClick={() => void saver.current?.flush()}>保存を再試行</button>;
   useEffect(() => {
     const db = new ScenarioDatabase(); const repository = new ProjectRepository(db); repo.current = repository;
     let alive = true;
     repository.list().then(rows => { if (alive) { setProjects(rows); if (rows[0]) select(rows[0]); setReady(true); } }).catch(e => { if (alive) report(e); });
     const before = (e: BeforeUnloadEvent) => { if (saver.current?.dirty) { e.preventDefault(); e.returnValue = ''; } };
-    const visibility = () => { if (document.visibilityState === 'hidden') void saver.current?.flush(); };
+    const visibility = () => {
+      if (document.visibilityState === 'hidden') void saver.current?.flush();
+      else if (current.current) void followOtherTabRef.current(current.current.project.id).catch(() => {});
+    };
+    // Tabs tell each other about saves, so an idle tab shows the other tab's edits instead of failing on its next save.
+    const channel = typeof BroadcastChannel === 'undefined' ? undefined : new BroadcastChannel('scenario-editor-saves'); saveChannel.current = channel;
+    if (channel) channel.onmessage = (event: MessageEvent<{ tab: string; projectId: string; revision: number }>) => { if (event.data?.tab !== tabId.current) void followOtherTabRef.current(event.data.projectId, event.data.revision).catch(() => {}); };
     const network = () => setOnline(navigator.onLine); network();
     window.addEventListener('beforeunload', before); document.addEventListener('visibilitychange', visibility); window.addEventListener('online', network); window.addEventListener('offline', network);
-    return () => { alive = false; window.removeEventListener('beforeunload', before); document.removeEventListener('visibilitychange', visibility); window.removeEventListener('online', network); window.removeEventListener('offline', network); void saver.current?.flush().finally(() => db.close()); };
+    return () => { alive = false; channel?.close(); saveChannel.current = undefined; window.removeEventListener('beforeunload', before); document.removeEventListener('visibilitychange', visibility); window.removeEventListener('online', network); window.removeEventListener('offline', network); void saver.current?.flush().finally(() => db.close()); };
   }, []);
   async function settle() { await saver.current?.flush(); if (saver.current?.dirty) throw new Error('未保存の変更があります。再試行またはJSON退避後に操作してください。'); }
   async function run(action: () => Promise<void>) { if (busy) return; setBusy(true); try { await action(); } catch (e) { report(e); } finally { setBusy(false); } }
@@ -489,7 +523,7 @@ export default function Home() {
         <div className="sidebar-bottom"><label className="import">↑ JSONから復元<input type="file" accept="application/json,.json" disabled={!ready || busy} onChange={e => { const file = e.target.files?.[0]; if (file) void run(() => importFile(file)); e.target.value = ''; }} /></label><p>このブラウザに保存されます。<br/>定期的にJSONを退避してください。</p></div>
       </aside>
       <main><div className="breadcrumb">ワークスペース <span>/</span> プロジェクト概要</div>
-        {error && <div className="error" role="alert">{error}<div><button onClick={() => void saver.current?.flush()}>保存を再試行</button>{active && <button onClick={download}>未保存JSONを退避</button>}</div></div>}
+        {error && <div className="error" role="alert">{error}<div>{saveActions()}{active && <button onClick={download}>未保存JSONを退避</button>}</div></div>}
         {!active ? <section className="empty"><div className="sigil">◈</div><div className="eyebrow">EVERY STORY STARTS HERE</div><h1>物語の、はじまりを。</h1><p>新規プロジェクトを作成して、<br/>シナリオの名前と構想を記録しましょう。</p><p className="muted">{ready ? '作成後に「グラフ」からノードをつなげられます。' : 'ローカルデータを確認しています…'}</p></section> : <>
           <section className="intro"><div className="eyebrow">PROJECT OVERVIEW</div><h1>物語の輪郭</h1><p>ひらめきを残して、次の一場面へ。</p></section>
           <section className="editor"><label htmlFor="title">シナリオタイトル</label><input id="title" className="title-input" value={active.project.title} disabled={busy} onChange={e => edit('title', e.target.value)} placeholder="無題のシナリオ"/><div className="divider"/><label htmlFor="description">構想・プロジェクトメモ <span>プレーンテキスト</span></label><textarea id="description" value={active.project.description} disabled={busy} onChange={e => edit('description', e.target.value)} placeholder="舞台、テーマ、プレイヤーに届けたい体験…"/><div className="editor-footer"><span>{active.project.description.length.toLocaleString()} 文字</span><span>自動保存 · 0.5秒</span></div></section>
@@ -504,7 +538,7 @@ export default function Home() {
     </div>
     {active && view !== 'overview' && <div className="workspace-surface">
       {projectTabsReady && <EditorTabs tabs={editorTabs.tabs} activeKey={editorTabs.activeKey} titleFor={tab => tab.kind === 'node' ? active.nodes.find(node => node.id === tab.id)?.title || '無題のノード' : active.entities.find(entity => entity.id === tab.id)?.name || '無名の資料'} canBack={backHistory.length > 0} canForward={forwardHistory.length > 0} onBack={goBack} onForward={goForward} onActivate={tab => navigateEditorTarget(tab)} onClose={closeEditorTarget} onTogglePin={tab => setEditorTabs(current => pinEditorTab(current, editorTargetKey(tab)))}/> }
-      {error && <div className="error" role="alert">{error}<button onClick={() => void saver.current?.flush()}>保存を再試行</button><button onClick={download}>未保存JSONを退避</button></div>}
+      {error && <div className="error" role="alert">{error}{saveActions()}<button onClick={download}>未保存JSONを退避</button></div>}
       {view === 'graph' && <GraphEditor key={`${active.project.id}-${editorSession}`} snapshot={active} disabled={busy} initialSelectedNodeId={graphFocusNodeId} onOpenOutline={(itemId, nodeId) => { setFocusOutlineItemId(itemId); setOutlineTargetNodeId(nodeId); setView('outline'); }} onWriteNode={id => navigateEditorTarget({ kind: 'node', id })} onOpenEntity={id => navigateEditorTarget({ kind: 'entity', id })} onChange={data => { current.current = data; setActive(data); saver.current!.enqueue(data); }}/>}
       {view !== 'graph' && <div className="phase-three-panel">{PhaseThreeContent()}</div>}
       {active && <EntityHoverCard snapshot={active} onOpen={id => navigateEditorTarget({ kind: 'entity', id })}/>}
@@ -512,7 +546,7 @@ export default function Home() {
     <footer className={`statusbar${status === 'error' ? ' has-error' : ''}`} aria-label="ステータスバー">
       <div className="statusbar-group">
         <span className={`statusbar-item save-state is-${status}`} role="status"><span aria-hidden="true">{status === 'saved' ? '✓' : status === 'error' ? '⚠' : '●'}</span>{labels[status]}</span>
-        {status === 'error' && <button type="button" className="statusbar-item" onClick={() => void saver.current?.flush()}>保存を再試行</button>}
+        {status === 'error' && saveActions(true)}
         <span className="statusbar-item">{online ? 'オンライン' : 'オフライン'}</span>
         {active && <span className="statusbar-item statusbar-optional" title={lastSavedAt ? new Date(lastSavedAt).toLocaleString('ja-JP') : undefined}>最終保存 {lastSavedAt ? new Date(lastSavedAt).toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit' }) : '—'}</span>}
       </div>
